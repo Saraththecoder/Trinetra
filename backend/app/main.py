@@ -321,14 +321,20 @@ def create_app(settings: Optional[Settings] = None, repository=None) -> FastAPI:
         if len(audio_bytes) > 5 * 1024 * 1024:
             raise AppError(413, "AUDIO_TOO_LARGE", "Audio clip must be under 5 MB (30s max).")
         lang_code = _SARVAM_LANG_MAP.get((language or "en").strip().lower(), "en-IN")
-        form_data = {"model": "saaras:v4", "mode": "transcribe", "language_code": lang_code}
-        files = {
-            "file": (
-                file.filename or "recording.webm",
-                audio_bytes,
-                file.content_type or "audio/webm",
-            )
+        raw_mime = (file.content_type or "audio/wav").split(";", 1)[0].strip().lower()
+        ext_map = {
+            "audio/wav": "wav",
+            "audio/x-wav": "wav",
+            "audio/wave": "wav",
+            "audio/webm": "webm",
+            "audio/ogg": "ogg",
+            "audio/mp4": "mp4",
+            "audio/mpeg": "mp3",
         }
+        mime = raw_mime if raw_mime in ext_map else "audio/wav"
+        filename = f"recording.{ext_map.get(mime, 'wav')}"
+        form_data = {"model": "saaras:v4", "mode": "transcribe", "language_code": lang_code}
+        files = {"file": (filename, audio_bytes, mime)}
         try:
             async with httpx.AsyncClient(timeout=25.0) as client:
                 resp = await client.post(
@@ -340,7 +346,12 @@ def create_app(settings: Optional[Settings] = None, repository=None) -> FastAPI:
         except Exception as exc:
             raise AppError(502, "STT_FAILED", f"Speech service error: {exc}") from exc
         if resp.status_code >= 400:
-            raise AppError(502, "STT_FAILED", f"Speech service returned HTTP {resp.status_code}.")
+            detail = (resp.text or "").strip().replace("\n", " ")[:220]
+            raise AppError(
+                502,
+                "STT_FAILED",
+                f"Speech service returned HTTP {resp.status_code}: {detail}" if detail else f"Speech service returned HTTP {resp.status_code}.",
+            )
         payload = resp.json()
         return {
             "transcript": str(payload.get("transcript") or "").strip(),
@@ -375,7 +386,12 @@ def create_app(settings: Optional[Settings] = None, repository=None) -> FastAPI:
         except Exception as exc:
             raise AppError(502, "TTS_FAILED", f"Voice synthesis error: {exc}") from exc
         if resp.status_code >= 400:
-            raise AppError(502, "TTS_FAILED", f"Voice synthesis returned HTTP {resp.status_code}.")
+            detail = (resp.text or "").strip().replace("\n", " ")[:220]
+            raise AppError(
+                502,
+                "TTS_FAILED",
+                f"Voice synthesis returned HTTP {resp.status_code}: {detail}" if detail else f"Voice synthesis returned HTTP {resp.status_code}.",
+            )
         audios = resp.json().get("audios") or []
         if not audios:
             raise AppError(502, "TTS_FAILED", "Voice synthesis returned empty audio.")

@@ -137,12 +137,52 @@ function SourceEmblem({ icon }: { icon: "asi" | "unesco" | "culture" | "archive"
   );
 }
 
+function encodeWav16kMono(chunks: Float32Array[], inputSampleRate: number): Blob {
+  let total = 0;
+  for (const c of chunks) total += c.length;
+  const merged = new Float32Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    merged.set(c, offset);
+    offset += c.length;
+  }
+  const targetRate = 16000;
+  const ratio = inputSampleRate / targetRate;
+  const outLen = Math.max(1, Math.floor(merged.length / ratio));
+  const buffer = new ArrayBuffer(44 + outLen * 2);
+  const view = new DataView(buffer);
+  const writeStr = (pos: number, str: string) => {
+    for (let i = 0; i < str.length; i += 1) view.setUint8(pos + i, str.charCodeAt(i));
+  };
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + outLen * 2, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, targetRate, true);
+  view.setUint32(28, targetRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, "data");
+  view.setUint32(40, outLen * 2, true);
+  for (let i = 0; i < outLen; i += 1) {
+    const idx = Math.min(merged.length - 1, Math.floor(i * ratio));
+    const sample = Math.max(-1, Math.min(1, merged[idx]));
+    view.setInt16(44 + i * 2, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+  }
+  return new Blob([buffer], { type: "audio/wav" });
+}
+
 function ScrollMedallion({
   tone,
   busy = false,
+  compact = false,
 }: {
   tone: "gold" | "emerald" | "indigo" | "rose" | "stone";
   busy?: boolean;
+  compact?: boolean;
 }) {
   const palette = {
     gold: { outer: "bg-[#f3e5c7]/75", mid: "bg-[#efdcb5]/85", inner: "bg-[#ecd4a3]", stroke: "#3b2e16", accent: "#c99835" },
@@ -151,6 +191,33 @@ function ScrollMedallion({
     rose: { outer: "bg-[#f3dcd8]/75", mid: "bg-[#edd0cb]/85", inner: "bg-[#e6c1bb]", stroke: "#6d1f18", accent: "#9b3328" },
     stone: { outer: "bg-[#e8e2d5]/75", mid: "bg-[#dfd8c8]/85", inner: "bg-[#d6cdbb]", stroke: "#3a3327", accent: "#6e6556" },
   }[tone];
+
+  if (compact) {
+    return (
+      <div
+        className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-full ${palette.outer} ${
+          busy ? "trinetra-checking-pulse" : "trinetra-medallion"
+        }`}
+      >
+        <div className={`flex h-10 w-10 items-center justify-center rounded-full ${palette.inner}`}>
+          <svg
+            className="h-5 w-5"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke={palette.stroke}
+            strokeWidth={1.8}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M7 4h11a2 2 0 012 2v11a2 2 0 01-2 2H6a2 2 0 01-2-2v-1" />
+            <path d="M7 4a2 2 0 00-2 2v10a2 2 0 002 2h10" />
+            <path d="M9 8h6M9 11.5h6M9 15h3.5" />
+          </svg>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="relative flex h-full w-full items-center justify-center p-3">
@@ -277,8 +344,7 @@ export function VisitorQueryScreen({
   const [speakingKey, setSpeakingKey] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
+  const recorderRef = useRef<{ stop: () => void } | null>(null);
   const recordTimerRef = useRef<number | null>(null);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
 
@@ -323,8 +389,9 @@ export function VisitorQueryScreen({
   useEffect(() => {
     return () => {
       if (recordTimerRef.current) window.clearTimeout(recordTimerRef.current);
-      if (recorderRef.current && recorderRef.current.state !== "inactive") {
+      if (recorderRef.current) {
         recorderRef.current.stop();
+        recorderRef.current = null;
       }
       if (audioElRef.current) {
         audioElRef.current.pause();
@@ -339,34 +406,56 @@ export function VisitorQueryScreen({
       recorderRef.current.stop();
       return;
     }
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!navigator.mediaDevices?.getUserMedia || !AudioCtx) {
       setError("Voice recording is not supported in this browser.");
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
-        ? "audio/webm;codecs=opus"
-        : MediaRecorder.isTypeSupported("audio/webm")
-          ? "audio/webm"
-          : "";
-      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-      audioChunksRef.current = [];
-      recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
+      });
+      const ctx = new AudioCtx();
+      const source = ctx.createMediaStreamSource(stream);
+      const processor = ctx.createScriptProcessor(4096, 1, 1);
+      const pcmChunks: Float32Array[] = [];
+      let stopped = false;
+
+      processor.onaudioprocess = (ev) => {
+        if (stopped) return;
+        const input = ev.inputBuffer.getChannelData(0);
+        pcmChunks.push(new Float32Array(input));
       };
-      recorder.onstop = () => {
+      source.connect(processor);
+      processor.connect(ctx.destination);
+
+      const stop = () => {
+        if (stopped) return;
+        stopped = true;
+        recorderRef.current = null;
         if (recordTimerRef.current) {
           window.clearTimeout(recordTimerRef.current);
           recordTimerRef.current = null;
         }
+        try {
+          processor.disconnect();
+          source.disconnect();
+        } catch {
+          // ignore disconnect errors
+        }
         stream.getTracks().forEach((t) => t.stop());
+        const sr = ctx.sampleRate || 48000;
+        void ctx.close().catch(() => {});
         setRecording(false);
-        const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || "audio/webm" });
-        if (blob.size < 200) return;
+
+        const wavBlob = encodeWav16kMono(pcmChunks, sr);
+        if (wavBlob.size < 3200) {
+          setError("Recording was too short. Please speak and try again.");
+          return;
+        }
         setTranscribing(true);
         const form = new FormData();
-        form.append("file", blob, "voice.webm");
+        form.append("file", wavBlob, "recording.wav");
         form.append("language", language);
         void fetch(`${API_BASE}/public/stt`, { method: "POST", body: form })
           .then(async (resp) => {
@@ -387,12 +476,10 @@ export function VisitorQueryScreen({
           .catch(() => setError("Could not reach voice service."))
           .finally(() => setTranscribing(false));
       };
-      recorderRef.current = recorder;
-      recorder.start();
+
+      recorderRef.current = { stop };
       setRecording(true);
-      recordTimerRef.current = window.setTimeout(() => {
-        if (recorder.state !== "inactive") recorder.stop();
-      }, 25000);
+      recordTimerRef.current = window.setTimeout(stop, 25000);
     } catch {
       setError("Microphone permission was declined or unavailable.");
       setRecording(false);
@@ -878,21 +965,28 @@ export function VisitorQueryScreen({
                 aria-live="polite"
                 className="trinetra-card trinetra-enter overflow-hidden rounded-3xl"
               >
-                <div className="grid grid-cols-[112px_1fr] sm:grid-cols-[164px_1fr]">
-                  <div className="border-r border-[#ece2cd] bg-[#faf5ea]">
+                <div className="grid grid-cols-1 sm:grid-cols-[164px_1fr]">
+                  <div className="hidden border-r border-[#ece2cd] bg-[#faf5ea] sm:block">
                     <ScrollMedallion tone="gold" busy />
                   </div>
                   <div className="flex flex-col justify-center p-4 sm:p-5">
-                    <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#1f2923]">
-                      <svg className="h-4 w-4 shrink-0 text-[#4c4538]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                      </svg>
-                      <span>{s.checkingSources}</span>
-                    </span>
-                    <h2 className="font-display mt-2 text-[24px] font-semibold leading-tight text-[#17231d] sm:text-[28px]">
-                      {s.investigating}
-                    </h2>
-                    <p className="mt-1.5 text-[13px] leading-relaxed text-[#4f483c]">
+                    <div className="flex items-center gap-3">
+                      <div className="sm:hidden">
+                        <ScrollMedallion tone="gold" busy compact />
+                      </div>
+                      <div className="min-w-0">
+                        <span className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[#1f2923]">
+                          <svg className="h-4 w-4 shrink-0 text-[#4c4538]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                          </svg>
+                          <span>{s.checkingSources}</span>
+                        </span>
+                        <h2 className="font-display mt-0.5 text-[22px] font-semibold leading-tight text-[#17231d] sm:mt-2 sm:text-[28px]">
+                          {s.investigating}
+                        </h2>
+                      </div>
+                    </div>
+                    <p className="mt-2 text-[13px] leading-relaxed text-[#4f483c]">
                       {s.investigatingDesc}
                     </p>
                   </div>
@@ -932,46 +1026,53 @@ export function VisitorQueryScreen({
                         style={{ animationDelay: `${Math.min(idx * 55, 220)}ms` }}
                         className="trinetra-card trinetra-enter overflow-hidden rounded-3xl"
                       >
-                        <div className="grid grid-cols-[112px_1fr] sm:grid-cols-[164px_1fr]">
-                          <div className="border-r border-[#ece2cd] bg-[#faf5ea]">
+                        <div className="grid grid-cols-1 sm:grid-cols-[164px_1fr]">
+                          <div className="hidden border-r border-[#ece2cd] bg-[#faf5ea] sm:block">
                             <ScrollMedallion tone={v.tone} busy={busy} />
                           </div>
 
-                          <div className="flex flex-col justify-center p-4 sm:p-5">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#1f2923]">
-                                <svg className="h-4 w-4 shrink-0 text-[#4c4538]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                                </svg>
-                                <span>{s.researchResult}</span>
-                              </span>
-                              <div className="flex items-center gap-1.5">
-                                <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold ${v.pillClasses}`}>
-                                  {v.pillText}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => void toggleSpeak(cKey, speakText)}
-                                  aria-label={isSpeaking ? s.voiceStop : s.voiceListen}
-                                  className={`trinetra-pill-btn inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold ${
-                                    isSpeaking
-                                      ? "border-[#133227] bg-[#133227] text-white"
-                                      : "border-[#dfd2b6] bg-[#faf5ea] text-[#133227] hover:bg-[#efe3c8]"
-                                  }`}
-                                >
-                                  <svg className="h-3 w-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2} aria-hidden="true">
-                                    <path strokeLinecap="round" strokeLinejoin="round" d={isSpeaking ? "M6 6h12v12H6z" : "M11 5L6 9H2v6h4l5 4V5zm4.54 3.46a5 5 0 010 7.07"} />
-                                  </svg>
-                                  <span>{isSpeaking ? s.voiceStop : s.voiceListen}</span>
-                                </button>
+                          <div className="flex min-w-0 flex-col justify-center p-4 sm:p-5">
+                            <div className="flex items-start gap-3 sm:block">
+                              <div className="sm:hidden">
+                                <ScrollMedallion tone={v.tone} busy={busy} compact />
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                  <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#1f2923] sm:text-[13px]">
+                                    <svg className="h-4 w-4 shrink-0 text-[#4c4538]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                      <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                                    </svg>
+                                    <span>{s.researchResult}</span>
+                                  </span>
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold ${v.pillClasses}`}>
+                                      {v.pillText}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => void toggleSpeak(cKey, speakText)}
+                                      aria-label={isSpeaking ? s.voiceStop : s.voiceListen}
+                                      className={`trinetra-pill-btn inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold ${
+                                        isSpeaking
+                                          ? "border-[#133227] bg-[#133227] text-white"
+                                          : "border-[#dfd2b6] bg-[#faf5ea] text-[#133227] hover:bg-[#efe3c8]"
+                                      }`}
+                                    >
+                                      <svg className="h-3 w-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2} aria-hidden="true">
+                                        <path strokeLinecap="round" strokeLinejoin="round" d={isSpeaking ? "M6 6h12v12H6z" : "M11 5L6 9H2v6h4l5 4V5zm4.54 3.46a5 5 0 010 7.07"} />
+                                      </svg>
+                                      <span>{isSpeaking ? s.voiceStop : s.voiceListen}</span>
+                                    </button>
+                                  </div>
+                                </div>
+
+                                <h2 className="font-display mt-1.5 text-[23px] font-semibold leading-tight text-[#17231d] sm:mt-2.5 sm:text-[29px]">
+                                  {v.title}
+                                </h2>
                               </div>
                             </div>
 
-                            <h2 className="font-display mt-2.5 text-[25px] font-semibold leading-tight text-[#17231d] sm:text-[29px]">
-                              {v.title}
-                            </h2>
-
-                            <p className="mt-1 text-xs font-medium text-[#2d281f]">
+                            <p className="mt-2.5 break-words text-[13px] font-medium text-[#2d281f] sm:mt-1.5 sm:text-xs">
                               {claim.claim_text}
                             </p>
 
