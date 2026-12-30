@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  manifest-and-backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify data hash manifest
+        run: python scripts/verify_manifest.py
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Run backend and eval tests
+        working-directory: backend
+        run: .venv/bin/pytest -v
+
+      - name: Run evaluation smoke test (fictional fixtures; gate stays NOT MET)
+        run: |
+          backend/.venv/bin/python eval/run_eval.py \
+            --eval-csv data/eval/fixture_smoke_test.csv \
+            --records-csv data/fixtures/fictional_records.csv \
+            --allow-fixtures
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm install
+
+      - name: Typecheck and build frontend
+        working-directory: frontend
+        run: npm run build

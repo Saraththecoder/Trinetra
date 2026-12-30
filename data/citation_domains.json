@@ -1,0 +1,94 @@
+{
+  "version": 1,
+  "description": "Allowlisted Trinetra citation domains and top 3 sources per domain.",
+  "domains": [
+    {
+      "id": "inscriptions_archaeology",
+      "label": "Inscriptions & Archaeology",
+      "scope": "Epigraphy, dates, monument records",
+      "default_record_label": "documented",
+      "sources": [
+        {
+          "name": "Bharat SHRI (ASI)",
+          "url": "https://bharatshri.asi.gov.in/",
+          "allowed_hosts": ["bharatshri.asi.gov.in"],
+          "lookup_mode": "manual_only",
+          "notes": "Government portal; verify items manually and import verbatim excerpts via CSV."
+        },
+        {
+          "name": "UNESCO World Heritage Centre",
+          "url": "https://whc.unesco.org/en/statesparties/in/",
+          "allowed_hosts": ["whc.unesco.org"],
+          "lookup_mode": "manual_only",
+          "notes": "Check site dossier pages and import verbatim excerpts with URL and review date."
+        },
+        {
+          "name": "Verified academic / epigraphy corpus (ASI National Register / Ministry of Culture)",
+          "url": null,
+          "allowed_hosts": [],
+          "lookup_mode": "manual_only",
+          "notes": "Configure exact archive_ref or institutional source_url and confirm licence per item."
+        }
+      ]
+    },
+    {
+      "id": "archives_history",
+      "label": "Archives & History",
+      "scope": "Gazetteers, archival records, historical context",
+      "default_record_label": "documented",
+      "sources": [
+        {
+          "name": "Abhilekh Patal — National Archives of India",
+          "url": "https://www.abhilekh-patal.in/",
+          "allowed_hosts": ["abhilekh-patal.in", "www.abhilekh-patal.in"],
+          "lookup_mode": "manual_only",
+          "notes": "National Archives portal; cite archival reference number and verify licence per item."
+        },
+        {
+          "name": "Indian Culture Portal",
+          "url": "https://indianculture.gov.in/",
+          "allowed_hosts": ["indianculture.gov.in", "www.indianculture.gov.in"],
+          "lookup_mode": "manual_only",
+          "notes": "Ministry of Culture portal; verify item-level URL and licence before import."
+        },
+        {
+          "name": "Internet Archive",
+          "url": "https://archive.org/",
+          "allowed_hosts": ["archive.org", "www.archive.org"],
+          "lookup_mode": "manual_only",
+          "item_level_only": true,
+          "notes": "Cite the specific item (/details/<identifier>) and its original publication, not the website. No runtime scraping; import via CSV."
+        }
+      ]
+    },
+    {
+      "id": "mythology_oral_tradition",
+      "label": "Mythology & Oral Tradition",
+      "scope": "Recorded folklore, oral accounts, translations",
+      "default_record_label": "local_tradition",
+      "sources": [
+        {
+          "name": "Internet Sacred Text Archive",
+          "url": "https://sacred-texts.com/categories/hinduism",
+          "allowed_hosts": ["sacred-texts.com", "www.sacred-texts.com"],
+          "lookup_mode": "manual_only",
+          "notes": "Recorded texts/translations; classify as local_tradition unless corroborated by epigraphic/archival record."
+        },
+        {
+          "name": "IGNCA Archives & Collections",
+          "url": "https://ignca.gov.in/archives/",
+          "allowed_hosts": ["ignca.gov.in", "www.ignca.gov.in"],
+          "lookup_mode": "manual_only",
+          "notes": "Check archival reference and licence per item before import."
+        },
+        {
+          "name": "Verified folklore / ethnography library",
+          "url": null,
+          "allowed_hosts": [],
+          "lookup_mode": "manual_only",
+          "notes": "Licence confirmed per item. Record oral accounts respectfully as local_tradition."
+        }
+      ]
+    }
+  ]
+}

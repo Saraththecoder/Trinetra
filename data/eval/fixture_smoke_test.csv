@@ -1,0 +1,6 @@
+site_id,language,sentence,expected_label,is_fixture,annotator
+tiruvannamalai,en,The fictional Clocktower of Exampleton was completed in 1895.,documented,true,fixture-smoke
+tiruvannamalai,en,A fictional golden bell beneath Exampleton hill chimes at midnight during rain.,local_tradition,true,fixture-smoke
+tiruvannamalai,en,The fictional East Pavilion opened in 1920.,conflicts_with_record,true,fixture-smoke
+tiruvannamalai,en,The fictional Clocktower of Exampleton was completed in 1901.,unverified,true,fixture-smoke
+tiruvannamalai,en,An unrecorded fictional bridge spans Exampleton creek.,unverified,true,fixture-smoke

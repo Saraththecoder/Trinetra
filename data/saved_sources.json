@@ -1,0 +1,15 @@
+{
+  "description": "Saved verbatim passages fetched from approved sources with URL and date saved. Same verdict rules apply. Review each item manually.",
+  "items": [
+    {
+      "domain": "inscriptions_archaeology",
+      "source_name": "UNESCO World Heritage Centre",
+      "source_url": "https://whc.unesco.org/en/newproperties/meeting=11COM&mode=g",
+      "item_ref": "en/newproperties/meeting=11COM&mode=g (list/250)",
+      "title": "Great Living Chola Temples \u2014 UNESCO World Heritage Centre",
+      "excerpt": "The great Temple of Tanjore (Thanjavur) was built between 1003 and 1010 in the reign of the great King Rajaraja, founder of the Chola Empire which stretched over all of South India and the neighbouring islands.",
+      "saved_at": "2026-12-31",
+      "sha256": "0999cd3a4b951078e782482f74fb091f6105caf305237abdb3268a8e23605d91"
+    }
+  ]
+}

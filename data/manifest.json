@@ -1,0 +1,55 @@
+{
+  "manifest_version": 1,
+  "description": "SHA-256 manifest for Trinetra data files and migrations. Keep in version control and verify in CI.",
+  "note": "Only obviously fictional TEST DATA fixtures are present. Real records must be imported by a human auditor.",
+  "files": [
+    {
+      "path": "supabase/migrations/0001_initial_schema.sql",
+      "kind": "migration",
+      "is_fixture": false,
+      "sha256": "0f28297f1b046a5850e115faf78b9a59a5ad9505931cfb8cd0ba80959d25bffc"
+    },
+    {
+      "path": "supabase/seed_fixtures.sql",
+      "kind": "fixture_seed",
+      "is_fixture": true,
+      "sha256": "b80aa5b88fcfd6557410622e026814fc213997d9f349f9e7814e8c1a253852f6"
+    },
+    {
+      "path": "data/fixtures/fictional_records.csv",
+      "kind": "fixture_csv",
+      "is_fixture": true,
+      "sha256": "0315138ea4a4e1a2368265d052cf520dc6814fa6305c9259c2fc606cec3bca01"
+    },
+    {
+      "path": "supabase/migrations/0002_source_domains.sql",
+      "kind": "migration",
+      "is_fixture": false,
+      "sha256": "625f1d5899c90bb0a9fa0e1c17b5b3e85df29fe5068296e482ef8bece09f5e0b"
+    },
+    {
+      "path": "data/citation_domains.json",
+      "kind": "config",
+      "is_fixture": false,
+      "sha256": "97833c54ecd24f378b5a5a992dffe57944ccd82c8452764d22bf24c5b390001d"
+    },
+    {
+      "path": "supabase/migrations/0003_sources_table.sql",
+      "kind": "migration",
+      "is_fixture": false,
+      "sha256": "db06ac955d49017ae38404266819bd7d6bf99ee106728d4bf55a9b08c1a0c8af"
+    },
+    {
+      "path": "supabase/migrations/0004_share_links.sql",
+      "kind": "migration",
+      "is_fixture": false,
+      "sha256": "82263642860fda524b1c146589031dd2683f0796f0d9fa22b6e5441dec52ca1c"
+    },
+    {
+      "path": "supabase/migrations/0005_verdict_cache.sql",
+      "kind": "migration",
+      "is_fixture": false,
+      "sha256": "1566d096ad8c7041a57e6f2b0121300f41832e4d52804cc73934304819afcad1"
+    }
+  ]
+}
