@@ -694,3 +694,71 @@ def test_completed_or_finished_year_must_match_end_of_range(tmp_path):
     assert cs["display_label"] == "Has proof"
     assert cs["from_cache"] is True
     assert cs["saved_result_at"] == "2026-12-31"
+
+
+def test_multilingual_claim_translates_for_check_preserves_original_excerpt():
+    class _TranslatingLLM:
+        def __init__(self, to_en: str, to_local: str, err: str | None = None) -> None:
+            self.to_en = to_en
+            self.to_local = to_local
+            self.err = err
+            self.translate_calls = 0
+
+        def translate_text(self, text: str, target_lang: str, *, mode: str = "to_english"):
+            self.translate_calls += 1
+            if self.err:
+                return None, self.err
+            return (self.to_en if mode == "to_english" else self.to_local), None
+
+        def judge(self, claim_text: str, passage: str, source_name: str):
+            return Judgment(label="documented", quoted_excerpt=passage, passage_index=1), None
+
+        def judge_batch(self, claim_text: str, passages: list[tuple[str, str]]):
+            return Judgment(label="documented", quoted_excerpt=passages[0][1], passage_index=1), None
+
+    excerpt = "The austere and grandiose site of Hampi comprise mainly the remnants of the Capital City of Vijayanagara Empire (14th-16th Cent CE)."
+    search = _FakeSearch(
+        [
+            SearchResult(
+                source_name="UNESCO World Heritage Centre",
+                source_url="https://whc.unesco.org/document/217892",
+                item_ref="document/217892",
+                title="Hampi",
+                text=excerpt,
+                domain="inscriptions_archaeology",
+            )
+        ]
+    )
+
+    # 1. Tamil query translates to English, verifies verbatim English excerpt, returns Tamil summary.
+    ta_claim = "ஹம்பி விஜயநகரப் பேரரசின் தலைநகராக இருந்தது."
+    llm = _TranslatingLLM(
+        to_en="Hampi was the capital of the Vijayanagara Empire.",
+        to_local="ஆதாரம் உள்ளது: UNESCO ஆவணம் இதை உறுதிப்படுத்துகிறது.",
+    )
+    out = verify_input(ta_claim, search_adapter=search, llm_adapter=llm, language="ta")
+    c = out["sentences"][0]["claims"][0]
+    assert llm.translate_calls == 2
+    assert c["display_label"] == "Has proof"
+    assert c["claim_text"] == ta_claim
+    assert c["translated_query"] == "Hampi was the capital of the Vijayanagara Empire."
+    assert c["translated_summary"] == "ஆதாரம் உள்ளது: UNESCO ஆவணம் இதை உறுதிப்படுத்துகிறது."
+    assert c["citation"]["excerpt"] == excerpt
+    assert c["citation"]["sha256"] == hashlib.sha256(excerpt.encode("utf-8")).hexdigest()
+
+    # 2. English query makes 0 translate calls.
+    llm_en = _TranslatingLLM(to_en="unused", to_local="unused")
+    out_en = verify_input(
+        "Hampi was the capital of the Vijayanagara Empire.",
+        search_adapter=search,
+        llm_adapter=llm_en,
+        language="en",
+    )
+    assert llm_en.translate_calls == 0
+    assert out_en["sentences"][0]["claims"][0]["display_label"] == "Has proof"
+
+    # 3. Translation quota error fails closed honestly.
+    llm_err = _TranslatingLLM(to_en="", to_local="", err="quota_error")
+    out_err = verify_input(ta_claim, search_adapter=search, llm_adapter=llm_err, language="ta")
+    assert out_err["sentences"][0]["claims"][0]["display_label"] == "Could not check right now"
+    assert out_err["sentences"][0]["claims"][0]["reason"] == "quota_error"

@@ -248,6 +248,8 @@ class VerifiedClaim:
     review_notice: str = REVIEW_NOTICE
     from_cache: bool = False
     saved_result_at: Optional[str] = None
+    translated_query: Optional[str] = None
+    translated_summary: Optional[str] = None
 
 
 def _load_saved_result(path: Optional[Path], cache_key: str) -> Optional[dict[str, Any]]:
@@ -490,22 +492,108 @@ def verify_input(
     saved_results_path: Optional[Path] = None,
     llm_adapter: Optional[LLMAdapter] = None,
     cache: Optional[TTLCache] = None,
+    language: str = "en",
 ) -> dict[str, Any]:
-    """Run the simplified visitor/guide pipeline on one or more sentences."""
+    """Run the simplified visitor/guide pipeline on one or more sentences.
+
+    Supports English directly (0 extra calls) and Tamil/Hindi/Telugu/Kannada by
+    translating the query to English for source checking while preserving the
+    untouched original English excerpt & SHA-256.
+    """
+    target_lang = language if language in {"en", "ta", "hi", "te", "kn"} else "en"
+    original_text = (text or "").strip()
+    check_text = original_text
+    translated_input_en: Optional[str] = None
+
+    # Auto-translate non-English input to English so all 7 English sources match.
+    if original_text and not is_english_text(original_text):
+        if llm_adapter is not None and hasattr(llm_adapter, "translate_text"):
+            en_text, tr_err = llm_adapter.translate_text(original_text, "en", mode="to_english")
+            if tr_err:
+                err_claim = _unverified(0, 0, original_text, "archives_history", tr_err)
+                return {
+                    "review_notice": REVIEW_NOTICE,
+                    "sentences": [
+                        {
+                            "sentence_index": 0,
+                            "sentence_text": original_text,
+                            "summary_label": err_claim.label,
+                            "summary_display_label": err_claim.display_label,
+                            "claims": [
+                                {
+                                    "sentence_index": 0,
+                                    "claim_index": 0,
+                                    "claim_text": original_text,
+                                    "label": err_claim.label,
+                                    "display_label": err_claim.display_label,
+                                    "reason": err_claim.reason,
+                                    "detected_domain": err_claim.detected_domain,
+                                    "out_of_scope": False,
+                                    "citation": None,
+                                    "mismatches": [],
+                                    "rewrite_text": err_claim.rewrite_text,
+                                    "review_notice": REVIEW_NOTICE,
+                                    "from_cache": False,
+                                    "saved_result_at": None,
+                                    "translated_query": None,
+                                    "translated_summary": None,
+                                }
+                            ],
+                        }
+                    ],
+                }
+            if en_text:
+                check_text = en_text
+                translated_input_en = en_text
+
     sentences_out: list[dict[str, Any]] = []
-    for s_idx, sent in enumerate(split_sentences(text)):
+    for s_idx, sent in enumerate(split_sentences(check_text)):
         claims_out: list[VerifiedClaim] = []
         for c_idx, claim_text in enumerate(split_claims(sent)):
+            verdict = verify_single_claim(
+                s_idx,
+                c_idx,
+                claim_text,
+                search_adapter=search_adapter,
+                saved_search_adapter=saved_search_adapter,
+                saved_results_path=saved_results_path,
+                llm_adapter=llm_adapter,
+                cache=cache,
+            )
+            tr_summary: Optional[str] = None
+            if (
+                target_lang != "en"
+                and verdict.citation
+                and verdict.label in {"documented", "local_tradition", "conflicts_with_record"}
+                and llm_adapter is not None
+                and hasattr(llm_adapter, "translate_text")
+            ):
+                base_note = (
+                    f"{verdict.display_label}: {verdict.citation.get('source_name', 'Approved source')} states: "
+                    f"{verdict.citation.get('excerpt', '')}"
+                )
+                tr_text, note_err = llm_adapter.translate_text(base_note, target_lang, mode="to_local")
+                if not note_err and tr_text:
+                    tr_summary = tr_text
+
             claims_out.append(
-                verify_single_claim(
-                    s_idx,
-                    c_idx,
-                    claim_text,
-                    search_adapter=search_adapter,
-                    saved_search_adapter=saved_search_adapter,
-                    saved_results_path=saved_results_path,
-                    llm_adapter=llm_adapter,
-                    cache=cache,
+                VerifiedClaim(
+                    sentence_index=verdict.sentence_index,
+                    claim_index=verdict.claim_index,
+                    claim_text=original_text if translated_input_en and len(split_sentences(check_text)) == 1 and len(split_claims(sent)) == 1 else verdict.claim_text,
+                    label=verdict.label,
+                    display_label=verdict.display_label,
+                    reason=verdict.reason,
+                    detected_domain=verdict.detected_domain,
+                    out_of_scope=verdict.out_of_scope,
+                    citation=verdict.citation,
+                    mismatches=verdict.mismatches,
+                    rewrite_text=verdict.rewrite_text,
+                    review_notice=verdict.review_notice,
+                    from_cache=verdict.from_cache,
+                    saved_result_at=verdict.saved_result_at,
+                    translated_query=verdict.claim_text if translated_input_en else None,
+                    translated_summary=tr_summary,
                 )
             )
         labels = [c.label for c in claims_out]
@@ -526,7 +614,7 @@ def verify_input(
         sentences_out.append(
             {
                 "sentence_index": s_idx,
-                "sentence_text": sent,
+                "sentence_text": original_text if translated_input_en and len(split_sentences(check_text)) == 1 else sent,
                 "summary_label": summary_code,
                 "summary_display_label": summary_display,
                 "claims": [
@@ -545,6 +633,8 @@ def verify_input(
                         "review_notice": c.review_notice,
                         "from_cache": c.from_cache,
                         "saved_result_at": c.saved_result_at,
+                        "translated_query": c.translated_query,
+                        "translated_summary": c.translated_summary,
                     }
                     for c in claims_out
                 ],

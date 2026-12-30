@@ -265,6 +265,7 @@ def create_app(settings: Optional[Settings] = None, repository=None) -> FastAPI:
             saved_results_path=request.app.state.saved_results_path,
             llm_adapter=request.app.state.llm_adapter,
             cache=request.app.state.pipeline_cache,
+            language=payload.language,
         )
         # Attach 3 neutral follow-up questions based on first claim's domain & label.
         first_domain = "archives_history"

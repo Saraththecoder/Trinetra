@@ -84,6 +84,7 @@ class VisitorQueryRequest(BaseModel):
 
 class PublicCheckRequest(BaseModel):
     query: str = Field(..., min_length=1, max_length=1000)
+    language: str = Field(default="en", max_length=8)
 
     @field_validator("query")
     @classmethod
@@ -91,6 +92,12 @@ class PublicCheckRequest(BaseModel):
         if not v.strip():
             raise ValueError("query must not be blank.")
         return v
+
+    @field_validator("language")
+    @classmethod
+    def normalize_public_language(cls, v: str) -> str:
+        low = (v or "en").strip().lower()
+        return low if low in {"en", "ta", "hi", "te", "kn"} else "en"
 
 
 class NearMeRequest(BaseModel):

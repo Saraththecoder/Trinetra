@@ -53,6 +53,8 @@ interface PublicClaim {
   review_notice: string;
   from_cache?: boolean;
   saved_result_at?: string | null;
+  translated_query?: string | null;
+  translated_summary?: string | null;
 }
 
 interface PublicCheckResponse {
@@ -321,7 +323,7 @@ export function VisitorQueryScreen({
       const resp = await fetch(`${API_BASE}/public/check`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: trimmed }),
+        body: JSON.stringify({ query: trimmed, language }),
       });
       if (!resp.ok) {
         const body = await resp.json().catch(() => null);
@@ -780,6 +782,21 @@ export function VisitorQueryScreen({
                             <p className="mt-1 text-xs font-medium text-[#2d281f]">
                               {claim.claim_text}
                             </p>
+
+                            {claim.translated_query && (
+                              <p className="mt-1 text-[11px] text-[#6a604f]">
+                                Checked as: <span className="italic">{claim.translated_query}</span>
+                              </p>
+                            )}
+
+                            {claim.translated_summary && (
+                              <div className="mt-2 rounded-xl border border-[#e3d7be] bg-[#f8f2e4] px-3 py-2 text-[12.5px] leading-relaxed text-[#1f2923]">
+                                <span className="mr-1.5 inline-block rounded-full border border-[#d9c79d] bg-[#fdfaf3] px-2 py-0.5 text-[9.5px] font-semibold text-[#6a521d]">
+                                  Auto-translated
+                                </span>
+                                {claim.translated_summary}
+                              </div>
+                            )}
 
                             <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#4f483c]">
                               {claim.label === "unverified"
