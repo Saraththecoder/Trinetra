@@ -453,14 +453,6 @@ def test_no_llm_exact_sentence_matches_inside_long_full_text():
     assert c["citation"] is not None
 
 
-def test_passage_must_mention_claim_entity_with_spelling_variants():
-    from app.pipeline.verify import passage_mentions_entity
-    assert passage_mentions_entity("Big temple in Thanjavur built by Raja Raja Chola.", "Tanjore temple inscription dates to 1010.") is True
-    assert passage_mentions_entity("Krishnadevaraya built the Annamalaiyar tower.", "The Arunachaleswarar east gopuram was started under Krishna Deva Raya.") is True
-    assert passage_mentions_entity("Krishnadevaraya built the Annamalaiyar tower.", "6 inches tall ceramic bear ornament.") is False
-    assert passage_mentions_entity("Secret tunnel from Tiruvannamalai to Chidambaram.", "12 For it is shameful to speak of secret things.") is False
-
-
 def test_archive_org_rejects_webcomic_even_with_creator_and_publisher():
     from app.pipeline.adapters import is_identifiable_archive_item
     assert not is_identifiable_archive_item(
@@ -491,219 +483,214 @@ def test_web_archive_org_blocked_and_only_details_allowed():
     assert match_approved_source("https://archive.org/details/in.ernet.dli.2015.12345") is not None
 
 
-def test_same_subject_blocks_sister_temple_and_partial_belief_support():
-    from app.pipeline.verify import passage_mentions_entity
+def test_simplified_batch_single_call_and_4_code_checks():
+    from app.pipeline.adapters import is_english_text
 
-    # Sister temple (Gangaikonda / Rajendra) must NOT match Thanjavur claim!
-    sister_passage = "The second Brihadisvara temple complex built by Rajendra I, was completed in 1035."
-    assert passage_mentions_entity(
-        "The big temple in Thanjavur was built by Raja Raja Chola I and completed in 1003.",
-        sister_passage,
-    ) is False
+    class _BatchLLM:
+        def __init__(self, judgment: Judgment) -> None:
+            self.judgment = judgment
+            self.calls = 0
+            self.last_passages: list[tuple[str, str]] = []
 
-    # Same-subject=False blocks conflicts_with_record
-    search_sister = _FakeSearch(
-        [
-            SearchResult(
-                source_name="UNESCO World Heritage Centre",
-                source_url="https://whc.unesco.org/en/list/250/",
-                item_ref="list/250",
-                title="Great Living Chola Temples",
-                text=sister_passage,
-                domain="inscriptions_archaeology",
-            )
-        ]
+        def judge(self, claim_text: str, passage: str, source_name: str):
+            return self.judge_batch(claim_text, [(source_name, passage)])
+
+        def judge_batch(self, claim_text: str, passages: list[tuple[str, str]]):
+            self.calls += 1
+            self.last_passages = passages
+            return self.judgment, None
+
+    # 1. Spanish ASCII passage is skipped; English passage sent in ONE batch call.
+    spanish = SearchResult(
+        source_name="UNESCO World Heritage Centre",
+        source_url="https://whc.unesco.org/en/list/252",
+        item_ref="list/252-es",
+        title="Taj Mahal ES",
+        text="El Taj Mahal fue edificado en Agra por el emperador Shah Jahan.",
+        domain="inscriptions_archaeology",
     )
-    llm_diff = _FakeLLM(Judgment(label="conflicts_with_record", quoted_excerpt=sister_passage, same_subject=False))
-    r1 = verify_input("The big temple in Thanjavur was built by Raja Raja Chola I and completed in 1003.", search_adapter=search_sister, llm_adapter=llm_diff)
-    assert r1["sentences"][0]["claims"][0]["display_label"] == "We don't know"
-
-    # "appeared as a hill" does NOT support "appeared as a column of fire"
-    hill_passage = "Lord Shiva appeared in the form of a hill, Arunachala at Tiruvannamalai in Tamil Nadu."
-    search_hill = _FakeSearch(
-        [
-            SearchResult(
-                source_name="IGNCA",
-                source_url="https://ignca.gov.in/archives/sample",
-                item_ref="archives/sample",
-                title="Sample",
-                text=hill_passage,
-                domain="mythology_oral_tradition",
-                is_folklore=True,
-            )
-        ]
+    tanjore = SearchResult(
+        source_name="UNESCO World Heritage Centre",
+        source_url="https://whc.unesco.org/en/newproperties/meeting=11COM&mode=g",
+        item_ref="11COM",
+        title="Great Living Chola Temples",
+        text="The great Temple of Tanjore (Thanjavur) was built between 1003 and 1010 in the reign of the great King Rajaraja.",
+        domain="inscriptions_archaeology",
     )
-    llm_partial = _FakeLLM(
+    assert is_english_text(spanish.text) is False
+    assert is_english_text(tanjore.text) is True
+
+    # 2. Different name spelling (Brihadisvara vs Tanjore/Thanjavur) PASSES when Gemini confirms & years match!
+    batch_llm = _BatchLLM(
         Judgment(
-            label="local_tradition",
-            quoted_excerpt=hill_passage,
-            same_subject=True,
-            directly_matches_claim=False,
+            label="documented",
+            passage_index=1,
+            quoted_excerpt=tanjore.text,
         )
     )
-    r2 = verify_input("Lord Shiva appeared as a column of fire at Arunachala.", search_adapter=search_hill, llm_adapter=llm_partial)
-    assert r2["sentences"][0]["claims"][0]["display_label"] == "We don't know"
-    assert r2["sentences"][0]["claims"][0]["reason"] == "not_direct_support"
+    out = verify_input(
+        "The Brihadisvara temple at Thanjavur was built by King Rajaraja between 1003 and 1010.",
+        search_adapter=_FakeSearch([spanish, tanjore]),
+        llm_adapter=batch_llm,
+    )
+    c = out["sentences"][0]["claims"][0]
+    assert batch_llm.calls == 1
+    assert len(batch_llm.last_passages) == 1
+    assert c["display_label"] == "Has proof"
+    assert c["citation"]["source_name"] == "UNESCO World Heritage Centre"
 
+    # 3. IGNCA judged by what the passage says (no website/path gate).
+    ignca_doc = SearchResult(
+        source_name="IGNCA",
+        source_url="https://ignca.gov.in/some-page",
+        item_ref="some-page",
+        title="IGNCA Page",
+        text="The monument at Mahabalipuram was carved during the Pallava dynasty.",
+        domain="mythology_oral_tradition",
+    )
+    out_ignca_doc = verify_input(
+        "The monument at Mahabalipuram was carved during the Pallava dynasty.",
+        search_adapter=_FakeSearch([ignca_doc]),
+        llm_adapter=_BatchLLM(Judgment(label="documented", passage_index=1, quoted_excerpt=ignca_doc.text)),
+    )
+    assert out_ignca_doc["sentences"][0]["claims"][0]["display_label"] == "Has proof"
 
-def test_ignca_scholarly_can_prove_story_stays_peoples_story_sacred_texts_never():
-    # 1. Identifiable ASI PDF on ignca.gov.in/Asi_data/ CAN support Has proof.
-    asi_text = "Most of the monuments at Mahabalipuram were hewn in the reign of Mamalla, about A.D. 610-640."
-    search_asi = _FakeSearch(
-        [
-            SearchResult(
-                source_name="IGNCA",
-                source_url="https://ignca.gov.in/Asi_data/14274.pdf",
-                item_ref="Asi_data/14274.pdf",
-                title="ASI Report on Mahabalipuram",
-                text=asi_text,
-                domain="mythology_oral_tradition",
-                is_folklore=False,
-            )
-        ]
+    ignca_story = SearchResult(
+        source_name="IGNCA",
+        source_url="https://ignca.gov.in/Asi_data/14274.pdf",
+        item_ref="Asi_data/14274.pdf",
+        title="ASI PDF",
+        text="According to local legend, a giant built the Mahabalipuram ridge overnight.",
+        domain="mythology_oral_tradition",
     )
-    r_asi = verify_input(
-        "Most of the monuments at Mahabalipuram were hewn in the reign of Mamalla, about A.D. 610-640.",
-        search_adapter=search_asi,
-        llm_adapter=_FakeLLM(Judgment(label="documented", quoted_excerpt=asi_text, covers_all_parts=True)),
+    out_ignca_story = verify_input(
+        "A giant built the Mahabalipuram ridge overnight.",
+        search_adapter=_FakeSearch([ignca_story]),
+        llm_adapter=_BatchLLM(Judgment(label="documented", passage_index=1, quoted_excerpt=ignca_story.text)),
     )
-    assert r_asi["sentences"][0]["claims"][0]["display_label"] == "Has proof"
+    assert out_ignca_story["sentences"][0]["claims"][0]["display_label"] == "People's story"
 
-    # 2. Non-ASI general IGNCA page without scholarly markers -> We don't know (unsure)
-    search_unsure = _FakeSearch(
-        [
-            SearchResult(
-                source_name="IGNCA",
-                source_url="https://ignca.gov.in/random-page",
-                item_ref="random-page",
-                title="Event Note",
-                text="Rajaraja Chola built the Thanjavur temple in 1010.",
-                domain="mythology_oral_tradition",
-                is_folklore=False,
-            )
-        ]
+    # 4. sacred-texts.com is ALWAYS People's story only (never Has proof or Records say different).
+    st = SearchResult(
+        source_name="Internet Sacred Text Archive",
+        source_url="https://sacred-texts.com/hin/sample.htm",
+        item_ref="hin/sample.htm",
+        title="Sample",
+        text="King Rajaraja ruled Thanjavur in 1010.",
+        domain="mythology_oral_tradition",
+        is_folklore=True,
     )
-    r_unsure = verify_input(
-        "Rajaraja Chola built the Thanjavur temple in 1010.",
-        search_adapter=search_unsure,
-        llm_adapter=_FakeLLM(Judgment(label="documented", quoted_excerpt="Rajaraja Chola built the Thanjavur temple in 1010.")),
-    )
-    assert r_unsure["sentences"][0]["claims"][0]["display_label"] == "We don't know"
-    assert r_unsure["sentences"][0]["claims"][0]["reason"] == "unverified_ignca_source"
-
-    # 2b. ASI/scholarly IGNCA PDF recording a legend/story stays People's story
-    story_text = "According to local legend, a sacred king dreamed of the temple at Mahabalipuram."
-    search_asi_story = _FakeSearch(
-        [
-            SearchResult(
-                source_name="IGNCA",
-                source_url="https://ignca.gov.in/Asi_data/14274.pdf",
-                item_ref="Asi_data/14274.pdf",
-                title="ASI Report on Mahabalipuram",
-                text=story_text,
-                domain="mythology_oral_tradition",
-                is_folklore=False,
-            )
-        ]
-    )
-    r_asi_story = verify_input(
-        "A sacred king dreamed of the temple at Mahabalipuram.",
-        search_adapter=search_asi_story,
-        llm_adapter=_FakeLLM(Judgment(label="documented", quoted_excerpt=story_text, covers_all_parts=True)),
-    )
-    assert r_asi_story["sentences"][0]["claims"][0]["display_label"] == "People's story"
-
-    # 2c. sacred-texts.com stays People's story ONLY (never Has proof or Records say different)
-    st_text = "King Rajaraja ruled Thanjavur in 1010."
-    search_st = _FakeSearch(
-        [
-            SearchResult(
-                source_name="Internet Sacred Text Archive",
-                source_url="https://sacred-texts.com/hin/sample.htm",
-                item_ref="hin/sample.htm",
-                title="Sample Sacred Text",
-                text=st_text,
-                domain="mythology_oral_tradition",
-                is_folklore=True,
-            )
-        ]
-    )
-    r_st_doc = verify_input(
+    out_st_doc = verify_input(
         "King Rajaraja ruled Thanjavur in 1010.",
-        search_adapter=search_st,
-        llm_adapter=_FakeLLM(Judgment(label="documented", quoted_excerpt=st_text, covers_all_parts=True)),
+        search_adapter=_FakeSearch([st]),
+        llm_adapter=_BatchLLM(Judgment(label="documented", passage_index=1, quoted_excerpt=st.text)),
     )
-    assert r_st_doc["sentences"][0]["claims"][0]["display_label"] == "People's story"
-    r_st_conf = verify_input(
+    out_st_conf = verify_input(
         "King Rajaraja ruled Thanjavur in 1003.",
-        search_adapter=search_st,
-        llm_adapter=_FakeLLM(Judgment(label="conflicts_with_record", quoted_excerpt=st_text)),
+        search_adapter=_FakeSearch([st]),
+        llm_adapter=_BatchLLM(Judgment(label="conflicts_with_record", passage_index=1, quoted_excerpt=st.text)),
     )
-    assert r_st_conf["sentences"][0]["claims"][0]["display_label"] == "People's story"
+    assert out_st_doc["sentences"][0]["claims"][0]["display_label"] == "People's story"
+    assert out_st_conf["sentences"][0]["claims"][0]["display_label"] == "People's story"
 
-    # 3. Missing dates / incomplete support rejected even when LLM returned documented
-    partial_thanjavur = "The Brihadisvara temple at Thanjavur was built by King Rajaraja."
-    search_partial = _FakeSearch(
+    # 5. Saved real passages checked FIRST — skips live search completely when matched.
+    live_search = _FakeSearch([])
+    saved_tanjore = SearchResult(
+        source_name="UNESCO World Heritage Centre",
+        source_url="https://whc.unesco.org/en/newproperties/meeting=11COM&mode=g",
+        item_ref="11COM",
+        title="Great Living Chola Temples",
+        text=tanjore.text,
+        domain="inscriptions_archaeology",
+        is_saved_source=True,
+        saved_at="2026-12-31",
+    )
+    out_saved = verify_input(
+        "The Brihadisvara temple at Thanjavur was built by King Rajaraja between 1003 and 1010.",
+        search_adapter=live_search,
+        saved_search_adapter=_FakeSearch([saved_tanjore]),
+        llm_adapter=_BatchLLM(Judgment(label="documented", passage_index=1, quoted_excerpt=tanjore.text)),
+    )
+    cs = out_saved["sentences"][0]["claims"][0]
+    assert live_search.calls == 0
+    assert cs["display_label"] == "Has proof"
+    assert cs["citation"]["is_saved_source"] is True
+    assert cs["citation"]["saved_at"] == "2026-12-31"
+
+
+def test_completed_or_finished_year_must_match_end_of_range(tmp_path):
+    import json as _json
+    from app.engine.normalize import normalize_text
+
+    excerpt = "The great Temple of Tanjore (Thanjavur) was built between 1003 and 1010 in the reign of the great King Rajaraja."
+    search = _FakeSearch(
         [
             SearchResult(
                 source_name="UNESCO World Heritage Centre",
-                source_url="https://whc.unesco.org/en/list/250/",
-                item_ref="list/250",
+                source_url="https://whc.unesco.org/en/newproperties/meeting=11COM&mode=g",
+                item_ref="11COM",
                 title="Great Living Chola Temples",
-                text=partial_thanjavur,
+                text=excerpt,
                 domain="inscriptions_archaeology",
             )
         ]
     )
-    r_incomplete = verify_input(
-        "The Brihadisvara temple at Thanjavur was built by King Rajaraja between 1003 and 1010.",
-        search_adapter=search_partial,
-        llm_adapter=_FakeLLM(
-            Judgment(
-                label="documented",
-                quoted_excerpt=partial_thanjavur,
-                covers_all_parts=False,
-            )
-        ),
-    )
-    assert r_incomplete["sentences"][0]["claims"][0]["display_label"] == "We don't know"
-    assert r_incomplete["sentences"][0]["claims"][0]["reason"] == "incomplete_support"
+    llm_doc = _FakeLLM(Judgment(label="documented", quoted_excerpt=excerpt, passage_index=1))
 
-    # 4. Prefers English UNESCO over Hindi UNESCO and over IGNCA (even with LLM)
-    hindi_unesco = SearchResult(
-        source_name="UNESCO World Heritage Centre",
-        source_url="https://whc.unesco.org/en/list/250",
-        item_ref="list/250-hi",
-        title="UNESCO Hindi",
-        text="इस स्थल में तीन महान मंदिर हैं।",
-        domain="inscriptions_archaeology",
+    # 1003 is the START of the 1003-1010 range -> MUST NOT be Has proof!
+    r_1003 = verify_input(
+        "The big temple in Thanjavur was built by Raja Raja Chola I and completed in 1003.",
+        search_adapter=search,
+        llm_adapter=llm_doc,
     )
-    eng_ignca = SearchResult(
-        source_name="IGNCA",
-        source_url="https://ignca.gov.in/Asi_data/250.pdf",
-        item_ref="Asi_data/250.pdf",
-        title="ASI Chola Temples",
-        text="The Great Living Chola Temples are a UNESCO World Heritage site in Tamil Nadu.",
-        domain="mythology_oral_tradition",
+    c_1003 = r_1003["sentences"][0]["claims"][0]
+    assert c_1003["display_label"] == "We don't know"
+    assert c_1003["reason"] == "mismatch"
+    assert any("1003" in str(m["claim_value"]) for m in c_1003["mismatches"])
+
+    # 1010 is the END of the 1003-1010 range -> PASSES Has proof!
+    r_1010 = verify_input(
+        "The big temple in Thanjavur was built by Raja Raja Chola I and completed in 1010.",
+        search_adapter=search,
+        llm_adapter=llm_doc,
     )
-    eng_unesco = SearchResult(
-        source_name="UNESCO World Heritage Centre",
-        source_url="https://whc.unesco.org/en/list/250/",
-        item_ref="list/250",
-        title="UNESCO English",
-        text="The Great Living Chola Temples are a UNESCO World Heritage site in Tamil Nadu.",
-        domain="inscriptions_archaeology",
-    )
-    r_pref = verify_input(
-        "The Great Living Chola Temples are a UNESCO World Heritage site in Tamil Nadu.",
-        search_adapter=_FakeSearch([hindi_unesco, eng_ignca, eng_unesco]),
-        llm_adapter=_FakeLLM(
-            Judgment(
-                label="documented",
-                quoted_excerpt="The Great Living Chola Temples are a UNESCO World Heritage site in Tamil Nadu.",
-                covers_all_parts=True,
-            )
+    c_1010 = r_1010["sentences"][0]["claims"][0]
+    assert c_1010["display_label"] == "Has proof"
+    assert c_1010["reason"] == "ok"
+
+    # Also test saved_results_path cache returns saved_result_at without calling search or LLM.
+    claim = "Hampi was the capital of the Vijayanagara Empire."
+    key = hashlib.sha256(normalize_text(claim).encode("utf-8")).hexdigest()
+    sr_file = tmp_path / "saved_results.json"
+    sr_file.write_text(
+        _json.dumps(
+            {
+                "items": {
+                    key: {
+                        "label": "documented",
+                        "display_label": "Has proof",
+                        "reason": "ok",
+                        "detected_domain": "inscriptions_archaeology",
+                        "citation": {
+                            "domain": "inscriptions_archaeology",
+                            "source_name": "UNESCO World Heritage Centre",
+                            "source_url": "https://whc.unesco.org/document/217892",
+                            "item_ref": "document/217892",
+                            "excerpt": "Hampi capital of Vijayanagara Empire.",
+                            "checked_at": "2026-12-31T00:00:00+00:00",
+                            "sha256": hashlib.sha256(b"Hampi capital of Vijayanagara Empire.").hexdigest(),
+                        },
+                        "saved_at": "2026-12-31",
+                    }
+                }
+            }
         ),
+        encoding="utf-8",
     )
-    assert r_pref["sentences"][0]["claims"][0]["citation"]["source_name"] == "UNESCO World Heritage Centre"
-    assert "UNESCO World Heritage site" in r_pref["sentences"][0]["claims"][0]["citation"]["excerpt"]
+    no_search = _FakeSearch([])
+    r_saved = verify_input(claim, search_adapter=no_search, saved_results_path=sr_file, llm_adapter=None)
+    cs = r_saved["sentences"][0]["claims"][0]
+    assert no_search.calls == 0
+    assert cs["display_label"] == "Has proof"
+    assert cs["from_cache"] is True
+    assert cs["saved_result_at"] == "2026-12-31"

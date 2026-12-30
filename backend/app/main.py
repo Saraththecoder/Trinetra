@@ -92,18 +92,19 @@ def create_app(settings: Optional[Settings] = None, repository=None) -> FastAPI:
         search_adapters.append(
             TavilySearchAdapter(
                 api_key=cfg.tavily_api_key,
-                limit=5,
-                timeout_seconds=min(cfg.request_timeout_seconds, 12.0),
+                limit=2,
+                timeout_seconds=min(cfg.request_timeout_seconds, 7.0),
             )
         )
     search_adapters.append(
         ArchiveOrgSearchAdapter(
-            limit=5, timeout_seconds=min(cfg.request_timeout_seconds, 10.0)
+            limit=2, timeout_seconds=min(cfg.request_timeout_seconds, 5.0)
         )
     )
-    search_adapters.append(
-        SavedSourcesSearchAdapter(ROOT_DIR / "data" / "saved_sources.json")
+    app.state.saved_search_adapter = SavedSourcesSearchAdapter(
+        ROOT_DIR / "data" / "saved_sources.json"
     )
+    app.state.saved_results_path = ROOT_DIR / "data" / "saved_results.json"
     app.state.search_adapter = CompositeSearchAdapter(search_adapters)
     app.state.llm_adapter = (
         OpenAICompatLLMAdapter(
@@ -117,14 +118,6 @@ def create_app(settings: Optional[Settings] = None, repository=None) -> FastAPI:
     )
     # ponytail: in-memory sliding-window rate limiter; swap for Redis when running multiple workers.
     buckets: dict[str, deque[float]] = defaultdict(deque)
-
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=list(cfg.cors_origins),
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
 
     @app.middleware("http")
     async def request_guard_middleware(request: Request, call_next):
@@ -154,10 +147,15 @@ def create_app(settings: Optional[Settings] = None, repository=None) -> FastAPI:
                 )
             window.append(now)
 
+        req_timeout = (
+            max(cfg.request_timeout_seconds, 45.0)
+            if request.url.path == "/public/check"
+            else cfg.request_timeout_seconds
+        )
         try:
             response = await asyncio.wait_for(
                 call_next(request),
-                timeout=cfg.request_timeout_seconds,
+                timeout=req_timeout,
             )
         except asyncio.TimeoutError:
             return error_response(
@@ -169,6 +167,15 @@ def create_app(settings: Optional[Settings] = None, repository=None) -> FastAPI:
 
         response.headers["X-Request-Id"] = request_id
         return response
+
+    # Register CORS AFTER request_guard_middleware so it wraps 429/504 responses too.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(cfg.cors_origins),
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
     @app.exception_handler(AppError)
     async def handle_app_error(request: Request, exc: AppError):
@@ -254,6 +261,8 @@ def create_app(settings: Optional[Settings] = None, repository=None) -> FastAPI:
         result = verify_input(
             payload.query,
             search_adapter=request.app.state.search_adapter,
+            saved_search_adapter=request.app.state.saved_search_adapter,
+            saved_results_path=request.app.state.saved_results_path,
             llm_adapter=request.app.state.llm_adapter,
             cache=request.app.state.pipeline_cache,
         )

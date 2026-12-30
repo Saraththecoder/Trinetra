@@ -1,8 +1,253 @@
 @import "tailwindcss";
 
+:root {
+  --trinetra-parchment: #f6efe2;
+  --trinetra-ivory: #fdfaf3;
+  --trinetra-ivory-soft: #f7f1e3;
+  --trinetra-emerald: #133227;
+  --trinetra-emerald-hover: #1b4436;
+  --trinetra-gold: #c69a3f;
+  --trinetra-border: #e6dbc4;
+  --trinetra-ink: #172821;
+  --trinetra-muted: #5a5448;
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-fast: cubic-bezier(0.7, 0, 0.84, 0);
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+html,
+body {
+  background-color: var(--trinetra-parchment);
+  color: var(--trinetra-ink);
+  font-family:
+    "Plus Jakarta Sans",
+    "Noto Sans Tamil",
+    "Noto Sans Devanagari",
+    "Noto Sans Telugu",
+    "Noto Sans Kannada",
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    sans-serif;
+}
+
+.font-display {
+  font-family: "Fraunces", "Cormorant Garamond", Georgia, serif;
+  font-optical-sizing: auto;
+}
+
+.font-editorial {
+  font-family: "Cormorant Garamond", "Fraunces", Georgia, serif;
+}
+
+.trinetra-card {
+  background: var(--trinetra-ivory);
+  border: 1px solid var(--trinetra-border);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.9) inset,
+    0 12px 30px -18px rgba(42, 32, 16, 0.22),
+    0 2px 6px rgba(42, 32, 16, 0.045);
+}
+
+/* Snappy hover/press feedback (120-160ms, ease-out-expo) */
+.trinetra-pill-btn {
+  transition:
+    transform 130ms var(--ease-out-expo),
+    background-color 160ms ease,
+    border-color 160ms ease,
+    box-shadow 180ms var(--ease-out-expo),
+    color 160ms ease;
+}
+.trinetra-pill-btn:hover {
+  transform: translateY(-1px);
+}
+.trinetra-pill-btn:active {
+  transform: translateY(0) scale(0.965);
+}
+
+.trinetra-row {
+  transition:
+    transform 140ms var(--ease-out-expo),
+    background-color 160ms ease,
+    border-color 160ms ease,
+    box-shadow 160ms ease;
+}
+.trinetra-row:hover {
+  background-color: #f4ebd8;
+  border-color: #d8c7a0;
+}
+.trinetra-row:active {
+  transform: scale(0.985);
+}
+
+.trinetra-row-chevron {
+  transition: transform 160ms var(--ease-out-expo);
+}
+.trinetra-row:hover .trinetra-row-chevron {
+  transform: translateX(2.5px);
+}
+
+/* Search bar subtle lift on focus */
+.trinetra-search-shell {
+  transition:
+    border-color 180ms ease,
+    box-shadow 220ms var(--ease-out-expo),
+    transform 220ms var(--ease-out-expo);
+}
+.trinetra-search-shell:focus-within {
+  border-color: #c5983d;
+  box-shadow:
+    0 0 0 4px rgba(198, 154, 63, 0.14),
+    0 14px 32px -14px rgba(42, 32, 16, 0.28);
+  transform: translateY(-1px);
+}
+
+.trinetra-send-arrow {
+  transition: transform 160ms var(--ease-out-expo);
+}
+.trinetra-send-btn:hover .trinetra-send-arrow {
+  transform: translateX(2px);
+}
+
+/* Origin-aware menu popover & smooth slide-in drawer */
+@keyframes trinetra-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.trinetra-menu {
+  transform-origin: top left;
+  animation: trinetra-menu-in 190ms var(--ease-out-expo) both;
+}
+
+.trinetra-drawer-backdrop {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms var(--ease-in-fast);
+}
+.trinetra-drawer-backdrop[data-open="true"] {
+  opacity: 1;
+  pointer-events: auto;
+  transition: opacity 240ms var(--ease-out-expo);
+}
+
+.trinetra-drawer-panel {
+  transform: translateX(-100%);
+  transition: transform 170ms var(--ease-in-fast);
+}
+.trinetra-drawer-panel[data-open="true"] {
+  transform: translateX(0);
+  transition: transform 280ms var(--ease-out-expo);
+}
+
+/* Gentle rise-in for cards and staggered items */
+@keyframes trinetra-rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.trinetra-enter {
+  animation: trinetra-rise 300ms var(--ease-out-expo) both;
+}
+
+/* Subtle horizontal fade for source carousel page swap */
+@keyframes trinetra-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+.trinetra-slide {
+  animation: trinetra-slide-in 240ms var(--ease-out-expo) both;
+}
+
+/* Medallion gentle settle + calm pulse while checking */
+@keyframes trinetra-medallion-in {
+  from {
+    opacity: 0.4;
+    transform: scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.trinetra-medallion {
+  animation: trinetra-medallion-in 320ms var(--ease-out-expo) both;
+}
+
+@keyframes trinetra-soft-pulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.92;
+  }
+  50% {
+    transform: scale(1.045);
+    opacity: 1;
+  }
+}
+.trinetra-checking-pulse {
+  animation: trinetra-soft-pulse 1.5s ease-in-out infinite;
+}
+
+/* Smooth interruptible accordion (open 240ms ease-out, close 140ms ease-in) */
+.trinetra-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 150ms var(--ease-in-fast),
+    opacity 120ms var(--ease-in-fast);
+}
+.trinetra-collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition:
+    grid-template-rows 260ms var(--ease-out-expo),
+    opacity 200ms var(--ease-out-expo);
+}
+.trinetra-collapse > div {
+  overflow: hidden;
+}
+
+/* Bottom nav active bar transition */
+.trinetra-nav-bar {
+  transition: transform 200ms var(--ease-out-expo), opacity 160ms ease;
+}
+
+/* Hero subtle entrance */
+@keyframes trinetra-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.trinetra-hero-bg {
+  animation: trinetra-fade 450ms var(--ease-out-expo) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
   *, *::before, *::after {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
   }
 }

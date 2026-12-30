@@ -5,16 +5,46 @@ import type { AuthMe, ScriptDetail } from "./types";
 import { ExportScreen } from "./components/ExportScreen";
 import { ScriptCheckerScreen } from "./components/ScriptCheckerScreen";
 import { SharedScriptView } from "./components/SharedScriptView";
+import { IntroVideoScreen } from "./components/IntroVideoScreen";
+import { APP_LANGUAGES, LanguageScreen, type AppLanguage } from "./components/LanguageScreen";
 import { SignInScreen } from "./components/SignInScreen";
+import { SplashScreen } from "./components/SplashScreen";
 import { VisitorQueryScreen } from "./components/VisitorQueryScreen";
 
 type Mode = "visitor" | "guide";
 type GuideTab = "check" | "export";
+const SPLASH_SEEN_KEY = "trinetra_splash_seen_v1";
+const LANG_KEY = "trinetra_lang_v1";
+
+function readStoredLanguage(): AppLanguage | null {
+  try {
+    const val = localStorage.getItem(LANG_KEY);
+    if (val && APP_LANGUAGES.some((l) => l.code === val)) {
+      return val as AppLanguage;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
 
 export default function App() {
   const [shareToken, setShareToken] = useState<string | null>(() =>
     new URLSearchParams(window.location.search).get("share"),
   );
+  const [showSplash, setShowSplash] = useState<boolean>(() => {
+    if (new URLSearchParams(window.location.search).get("share")) return false;
+    try {
+      return sessionStorage.getItem(SPLASH_SEEN_KEY) !== "1";
+    } catch {
+      return true;
+    }
+  });
+  const [language, setLanguage] = useState<AppLanguage | null>(readStoredLanguage);
+  const [showLanguagePicker, setShowLanguagePicker] = useState<boolean>(
+    () => !new URLSearchParams(window.location.search).get("share") && readStoredLanguage() === null,
+  );
+  const [showIntroVideo, setShowIntroVideo] = useState<boolean>(false);
   const [mode, setMode] = useState<Mode>("visitor");
   const [token, setToken] = useState<string | null>(null);
   const [me, setMe] = useState<AuthMe | null>(null);
@@ -48,6 +78,10 @@ export default function App() {
   }
 
   useEffect(() => {
+    document.documentElement.lang = language ?? "en";
+  }, [language]);
+
+  useEffect(() => {
     void syncSession();
     if (!supabase) return;
     const { data: sub } = supabase.auth.onAuthStateChange(() => {
@@ -73,65 +107,137 @@ export default function App() {
   const showTestBanner =
     hasFixtureBanner || (mode === "guide" && Boolean(me?.fixtures_allowed));
 
+  function handleSplashDone() {
+    try {
+      sessionStorage.setItem(SPLASH_SEEN_KEY, "1");
+    } catch {
+      // ignore storage errors
+    }
+    setShowSplash(false);
+  }
+
+  function handleReplaySplash() {
+    setShowSplash(true);
+  }
+
+  function handleSelectLanguage(lang: AppLanguage) {
+    setLanguage(lang);
+    try {
+      localStorage.setItem(LANG_KEY, lang);
+    } catch {
+      // ignore storage errors
+    }
+    setShowLanguagePicker(false);
+    setShowIntroVideo(true);
+  }
+
+  // Public visitor experience owns its own full-bleed heritage hero & bottom nav.
+  if (!shareToken && mode === "visitor") {
+    return (
+      <>
+        {showSplash && <SplashScreen onDone={handleSplashDone} />}
+        {!showSplash && showLanguagePicker && (
+          <LanguageScreen currentLanguage={language} onSelect={handleSelectLanguage} />
+        )}
+        {!showSplash && !showLanguagePicker && showIntroVideo && language && (
+          <IntroVideoScreen
+            language={language}
+            onDone={() => setShowIntroVideo(false)}
+            onChangeLanguage={() => {
+              setShowIntroVideo(false);
+              setShowLanguagePicker(true);
+            }}
+          />
+        )}
+        <VisitorQueryScreen
+          language={language ?? "en"}
+          isGuideSignedIn={Boolean(me)}
+          onOpenGuide={() => setMode("guide")}
+          onReplayIntro={handleReplaySplash}
+          onWatchGuideVideo={() => {
+            if (!language) {
+              setShowLanguagePicker(true);
+            } else {
+              setShowIntroVideo(true);
+            }
+          }}
+          onChangeLanguage={() => setShowLanguagePicker(true)}
+          currentLanguageLabel={
+            APP_LANGUAGES.find((l) => l.code === language)?.nativeName ?? "English"
+          }
+        />
+      </>
+    );
+  }
+
   return (
-    <div className="min-h-screen bg-stone-50">
+    <div className="min-h-screen bg-[#f5eee0] text-[#172821]">
       {showTestBanner && (
         <div
           role="status"
-          className="bg-amber-300 px-4 py-1.5 text-center text-xs font-bold tracking-wide text-amber-950"
+          className="bg-[#f1d58c] px-4 py-1.5 text-center text-xs font-bold tracking-wide text-[#493206]"
         >
           TEST DATA — Fictional fixtures shown in guide test mode (<code>is_fixture=true</code>). Never real history.
         </div>
       )}
 
-      <header className="border-b border-stone-200 bg-white">
+      <header className="border-b border-[#e5dac2] bg-[#fdfaf3]/95 backdrop-blur-sm">
         <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <div>
-            <button
-              type="button"
-              onClick={() => setMode("visitor")}
-              className="text-left text-xl font-bold tracking-tight text-stone-900 focus:outline-none focus:ring-2 focus:ring-stone-300"
-            >
-              Trinetra
-            </button>
-            <p className="text-xs text-stone-600">
-              Heritage sites, history &amp; local tradition · Auto-checked, not human reviewed
-            </p>
-          </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (shareToken) {
+                window.history.replaceState({}, "", window.location.pathname);
+                setShareToken(null);
+              }
+              setMode("visitor");
+            }}
+            className="flex items-center gap-2.5 text-left focus:outline-none focus:ring-2 focus:ring-[#c69a3f]/40 rounded-lg"
+          >
+            <span className="flex h-9 w-11 items-center justify-center overflow-hidden">
+              <img
+                src="/images/trinetra-eye.jpg"
+                alt=""
+                className="h-16 w-16 max-w-none object-contain mix-blend-multiply"
+              />
+            </span>
+            <div>
+              <span className="font-display block text-xl font-semibold leading-none tracking-tight text-[#133227]">
+                Trinetra
+              </span>
+              <span className="mt-0.5 block text-[9px] font-semibold uppercase tracking-[0.22em] text-[#6d624d]">
+                Heritage · History · Tradition
+              </span>
+            </div>
+          </button>
 
           <div className="flex items-center gap-2">
-            {mode === "visitor" ? (
+            <button
+              type="button"
+              onClick={() => {
+                if (shareToken) {
+                  window.history.replaceState({}, "", window.location.pathname);
+                  setShareToken(null);
+                }
+                setMode("visitor");
+              }}
+              className="trinetra-pill-btn rounded-full border border-[#dfd3b8] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#133227] hover:bg-[#f4ebd8]"
+            >
+              Visitor home
+            </button>
+            {me && (
               <button
                 type="button"
-                onClick={() => setMode("guide")}
-                className="rounded-md border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-800 hover:bg-stone-100 focus:outline-none focus:ring-2 focus:ring-stone-400"
+                onClick={() => void handleSignOut()}
+                className="trinetra-pill-btn rounded-full border border-[#dfd3b8] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#133227] hover:bg-[#f4ebd8]"
               >
-                {me ? "Guide script checker" : "Guide sign in"}
+                Sign out
               </button>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setMode("visitor")}
-                  className="rounded-md border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-800 hover:bg-stone-100"
-                >
-                  Visitor query
-                </button>
-                {me && (
-                  <button
-                    type="button"
-                    onClick={() => void handleSignOut()}
-                    className="rounded-md border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-800 hover:bg-stone-100"
-                  >
-                    Sign out
-                  </button>
-                )}
-              </>
             )}
           </div>
         </div>
 
-        {mode === "guide" && me && (
+        {mode === "guide" && me && !shareToken && (
           <nav aria-label="Guide navigation" className="mx-auto flex max-w-4xl gap-1 px-4">
             {(
               [
@@ -146,8 +252,8 @@ export default function App() {
                 aria-current={guideTab === id ? "page" : undefined}
                 className={`border-b-2 px-3 py-2 text-sm font-medium focus:outline-none ${
                   guideTab === id
-                    ? "border-stone-900 text-stone-900"
-                    : "border-transparent text-stone-600 hover:text-stone-900"
+                    ? "border-[#133227] text-[#133227]"
+                    : "border-transparent text-[#6d624d] hover:text-[#133227]"
                 }`}
               >
                 {label}
@@ -169,12 +275,10 @@ export default function App() {
           />
         )}
 
-        {!shareToken && mode === "visitor" && <VisitorQueryScreen />}
-
         {!shareToken && mode === "guide" && (!token || !me) && (
           <>
             {authError && (
-              <div role="alert" className="mx-auto mb-4 max-w-md rounded border border-rose-300 bg-rose-50 px-4 py-2 text-sm text-rose-900">
+              <div role="alert" className="mx-auto mb-4 max-w-md rounded-xl border border-rose-300 bg-rose-50 px-4 py-2 text-sm text-rose-900">
                 {authError}
               </div>
             )}

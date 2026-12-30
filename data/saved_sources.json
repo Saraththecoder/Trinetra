@@ -10,6 +10,16 @@
       "excerpt": "The great Temple of Tanjore (Thanjavur) was built between 1003 and 1010 in the reign of the great King Rajaraja, founder of the Chola Empire which stretched over all of South India and the neighbouring islands.",
       "saved_at": "2026-12-31",
       "sha256": "0999cd3a4b951078e782482f74fb091f6105caf305237abdb3268a8e23605d91"
+    },
+    {
+      "domain": "inscriptions_archaeology",
+      "source_name": "UNESCO World Heritage Centre",
+      "source_url": "https://whc.unesco.org/document/217892",
+      "item_ref": "document/217892 (Group of Monuments at Hampi)",
+      "title": "Group of Monuments at Hampi — UNESCO World Heritage Centre",
+      "excerpt": "The austere and grandiose site of Hampi comprise mainly the remnants of the Capital City of Vijayanagara Empire (14th-16th Cent CE), the last great Hindu Kingdom.",
+      "saved_at": "2026-12-31",
+      "sha256": "75213368cd3c15c1f87f6df78348459e14d22765a2f1fd7fe3e802aaa4450b20"
     }
   ]
 }

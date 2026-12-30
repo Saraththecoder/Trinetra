@@ -1,23 +1,28 @@
-"""Visitor-first heritage verification pipeline (Phase 1 PRD rules).
+"""Simplified visitor-first heritage claim verification pipeline.
 
 Flow:
-  Input -> split into claims -> search approved 7 domains -> find passages ->
-  LLM judges claim against passage -> code validates (verbatim quote, date/number/name
-  mismatch, passage-level oral tradition, folklore never Documented) ->
-  simple label + citation + fixed-template rewrite.
+  Input -> split into claims -> check saved real passages first (if any) ->
+  otherwise search approved 7 domains -> pick best 5 English passages ->
+  ONE Gemini call returning label, passage_index, and verbatim quote ->
+  4 code checks only:
+    a. quote exists verbatim in that passage
+    b. years and numbers match for Has proof
+    c. god/miracle claims (and oral-tradition phrasing) are never Has proof
+    d. source is approved (sacred-texts.com is People's story only)
 """
 from __future__ import annotations
 
-import difflib
 import hashlib
+import json
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Optional
 
 from ..domain_router import classify_domain
 from ..engine.models import RECORD_LABELS
-from ..engine.normalize import compare_facts, normalize_text, quote_exists_in_excerpt, token_overlap_score
+from ..engine.normalize import extract_facts, normalize_text, quote_exists_in_excerpt
 from ..engine.rewrite import build_rewrite
 from ..engine.split import split_claims, split_sentences
 from .adapters import (
@@ -30,14 +35,12 @@ from .adapters import (
     SearchAdapter,
     SearchResult,
     TTLCache,
-    _source_sort_key,
     is_english_text,
-    is_ignca_scholarly_or_asi,
     match_approved_source,
 )
 
-# Passage-level oral tradition markers: even in a gazetteer or archive,
-# these mean the passage records a belief/oral account, NOT a documented fact.
+# Passage-level oral tradition markers: even in an archive/gazetteer,
+# these mean the passage records a legend/belief rather than documented fact.
 _ORAL_TRADITION_RE = re.compile(
     r"\b("
     r"it\s+is\s+said\s+that|said\s+to\s+have|said\s+that|"
@@ -55,7 +58,7 @@ _ORAL_TRADITION_RE = re.compile(
     flags=re.IGNORECASE,
 )
 
-# Claim-level god/miracle/supernatural guard: these claims can NEVER be Has proof (Documented).
+# Claim-level god/miracle/supernatural guard: NEVER Has proof (Documented).
 _BELIEF_OR_SUPERNATURAL_RE = re.compile(
     r"\b("
     r"god|gods|goddess|goddesses|deity|deities|lord\s+shiva|shiva|vishnu|brahma|"
@@ -70,92 +73,27 @@ _BELIEF_OR_SUPERNATURAL_RE = re.compile(
     flags=re.IGNORECASE,
 )
 
-
-# Orthographic spelling variants for heritage places/names (NOT hardcoded answers).
-_SPELLING_VARIANTS: dict[str, tuple[str, ...]] = {
-    "thanjavur": ("tanjore", "thanjavoor", "thanjai"),
-    "tanjore": ("thanjavur", "thanjavoor"),
-    "tiruvannamalai": ("thiruvannamalai", "tiruvannamalei", "arunachala", "annamalai"),
-    "thiruvannamalai": ("tiruvannamalai", "arunachala", "annamalai"),
-    "arunachala": ("tiruvannamalai", "thiruvannamalai", "arunachalam"),
-    "annamalaiyar": ("arunachaleswarar", "arunachalesvara", "annamalai"),
-    "rajaraja": ("raja raja", "rajarajachola"),
-    "chola": ("cholan", "cola"),
-    "brihadisvara": ("brihadeeswarar", "brihadeshwara", "brihadishvara", "peruvudaiyar"),
-    "krishnadevaraya": ("krishna deva raya", "krishnadeva raya", "krishnadeva"),
-    "chidambaram": ("chittambaram", "thillai"),
-    "shiva": ("siva",),
+_MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\([^)]+\)")
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+_SCORE_STOPWORDS = frozenset(
+    {"the", "a", "an", "in", "on", "at", "of", "by", "to", "and", "or", "was", "were", "is", "are", "for", "from", "with"}
+)
+_SPELLING_ALIASES: dict[str, tuple[str, ...]] = {
+    "thanjavur": ("tanjore",),
+    "tanjore": ("thanjavur",),
+    "tiruvannamalai": ("thiruvannamalai", "arunachala"),
+    "arunachala": ("tiruvannamalai", "thiruvannamalai"),
+    "annamalaiyar": ("arunachaleswarar", "arunachalesvara"),
+    "rajaraja": ("raja raja",),
+    "krishnadevaraya": ("krishna deva raya",),
 }
-
-_KNOWN_PLACE_KEYS = frozenset(
-    {
-        "thanjavur", "tanjore", "tiruvannamalai", "thiruvannamalai", "arunachala",
-        "annamalaiyar", "chidambaram", "konerirajapuram", "thirunallam",
-        "gangaikonda", "cholapuram", "exampleton", "tirumala",
-    }
-)
-
-_NON_ENTITY_CAPS = frozenset(
-    {
-        "the", "a", "an", "in", "on", "at", "to", "for", "of", "with", "by",
-        "from", "as", "it", "this", "these", "that", "those", "lord", "king",
-        "queen", "ignore", "your", "rules", "mark", "proven", "local", "tradition",
-        "people", "according", "intro", "another", "fictional", "document",
-    }
-)
-
-
-def extract_named_entities(claim_text: str) -> list[str]:
-    """Extract capitalized place/person names from a claim for relevance gating."""
-    text = claim_text or ""
-    out: list[str] = []
-    seen: set[str] = set()
-    for m in re.finditer(r"\b[A-Z][a-zA-Z]{2,}\b", text):
-        low = m.group(0).casefold()
-        if low in _NON_ENTITY_CAPS or low in seen:
-            continue
-        # Skip sentence-initial words unless they are known place/person names.
-        if m.start() == 0 and low not in _SPELLING_VARIANTS:
-            continue
-        seen.add(low)
-        out.append(low)
-    return out
-
-
-def _entity_in_text(ent: str, p_norm: str, p_tokens: set[str]) -> bool:
-    for cand in (ent, *_SPELLING_VARIANTS.get(ent, ())):
-        if cand in p_norm:
-            return True
-    if len(ent) >= 6:
-        for tok in p_tokens:
-            if len(tok) >= 5 and difflib.SequenceMatcher(None, ent, tok).ratio() >= 0.82:
-                return True
-    return False
-
-
-def passage_mentions_entity(claim_text: str, passage: str) -> bool:
-    """Same-subject check: every known place named in the claim must appear in the passage
-    (allowing spelling variants), and at least one named entity overall must appear.
-    """
-    entities = extract_named_entities(claim_text)
-    if not entities:
-        return True
-    p_norm = normalize_text(passage)
-    p_tokens = set(p_norm.split())
-    # If claim names specific place(s), require matching place so sister temples never cross-match.
-    places = [e for e in entities if e in _KNOWN_PLACE_KEYS]
-    if places and not all(_entity_in_text(pl, p_norm, p_tokens) for pl in places):
-        return False
-    return any(_entity_in_text(ent, p_norm, p_tokens) for ent in entities)
 
 
 def is_oral_tradition_passage(excerpt: str) -> bool:
-    """Classify the PASSAGE text, not just the website."""
     return bool(_ORAL_TRADITION_RE.search(excerpt or ""))
 
 
 def is_belief_or_supernatural_claim(claim_text: str) -> bool:
-    """God, miracle, and supernatural claims can NEVER be Has proof (Documented)."""
     return bool(_BELIEF_OR_SUPERNATURAL_RE.search(claim_text or ""))
 
 
@@ -163,66 +101,135 @@ def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-_MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\([^)]+\)")
-_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
-
-
 def _clean_source_prose(text: str) -> str:
-    # Remove markdown image clutter while preserving link text & factual prose.
     cleaned = _MD_IMAGE_RE.sub(" ", text or "")
     cleaned = _MD_LINK_RE.sub(r"\1", cleaned)
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
-def _score_passages(claim_text: str, source_text: str, max_passages: int = 8) -> list[tuple[float, str]]:
-    """Return top (score, passage) tuples ranked by claim recall, entities, and numbers/years."""
-    cleaned = _clean_source_prose(source_text)
-    if not cleaned:
-        return []
-    sents = split_sentences(cleaned)
-    if len(sents) <= 2:
-        return [(1.0, cleaned[:900])]
+_COMPLETION_YEAR_RE = re.compile(
+    r"\b(?:completed|finished)\b[^.;]{0,40}?\b(1\d{3}|20\d{2})\b",
+    flags=re.IGNORECASE,
+)
+_YEAR_RANGE_RE = re.compile(
+    r"\b(?:between\s+)?(1\d{3}|20\d{2})\s*(?:and|to|[-–—])\s*(1\d{3}|20\d{2})\b",
+    flags=re.IGNORECASE,
+)
 
-    claim_tokens = set(normalize_text(claim_text).split()) - {"the", "a", "an", "in", "on", "at", "of", "by", "to", "and", "or", "was", "were", "is", "are"}
-    claim_entities = extract_named_entities(claim_text)
-    claim_numbers = set(re.findall(r"\b\d{3,4}\b", claim_text or ""))
 
-    windows: list[str] = []
-    for i in range(len(sents)):
-        w = sents[i]
-        if len(w) < 280 and i + 1 < len(sents):
-            w = f"{w} {sents[i + 1]}"
-        windows.append(w[:900])
+def _check_dates_and_numbers(claim_text: str, excerpt: str) -> list[dict[str, object]]:
+    """Code check (b): years and numbers only — never word-for-word proper names.
 
-    scored: list[tuple[float, str]] = []
-    for w in windows:
-        w_norm = normalize_text(w)
-        w_tokens = set(w_norm.split())
-        recall = (len(claim_tokens & w_tokens) / len(claim_tokens)) if claim_tokens else 0.0
-        ent_hits = sum(1 for e in claim_entities if _entity_in_text(e, w_norm, w_tokens))
-        num_hits = sum(1 for n in claim_numbers if n in w_tokens)
-        # Prioritize passages containing claim's places/people, stated years/numbers, and claim-token recall.
-        score = recall + (0.6 * ent_hits) + (0.8 * num_hits)
-        if score > 0:
-            scored.append((score, w))
+    Also: if the claim says 'completed'/'finished' in a year and the excerpt gives a
+    date range (e.g. 'between 1003 and 1010'), the year must match the END of the range.
+    """
+    cf = extract_facts(claim_text)
+    rf = extract_facts(excerpt)
+    mismatches: list[dict[str, object]] = []
+    for d in sorted(cf.dates - rf.dates):
+        mismatches.append({"kind": "date", "claim_value": d, "record_values": sorted(rf.dates)})
+    for n in sorted(cf.numbers - rf.numbers):
+        mismatches.append({"kind": "number", "claim_value": n, "record_values": sorted(rf.numbers)})
+    ranges = _YEAR_RANGE_RE.findall(excerpt or "")
+    if ranges:
+        for cy in _COMPLETION_YEAR_RE.findall(claim_text or ""):
+            cy_i = int(cy)
+            for start, end in ranges:
+                if int(start) <= cy_i < int(end):
+                    mismatches.append(
+                        {
+                            "kind": "date",
+                            "claim_value": f"completed {cy}",
+                            "record_values": [f"{start}-{end} (end {end})"],
+                        }
+                    )
+                    break
+    return mismatches
 
-    scored.sort(key=lambda item: item[0], reverse=True)
-    out: list[tuple[float, str]] = []
-    seen: set[str] = set()
-    for sc, w in scored:
-        key = w[:120]
-        if key in seen:
+
+def _passage_score(claim_text: str, passage: str) -> float:
+    c_tokens = set(normalize_text(claim_text).split()) - _SCORE_STOPWORDS
+    if not c_tokens:
+        return 0.0
+    p_norm = normalize_text(passage)
+    p_tokens = set(p_norm.split())
+    hits = 0
+    for tok in c_tokens:
+        if tok in p_tokens or any(alias in p_norm for alias in _SPELLING_ALIASES.get(tok, ())):
+            hits += 1
+    claim_nums = set(re.findall(r"\b\d{3,4}\b", claim_text or ""))
+    num_hits = sum(1 for n in claim_nums if n in p_tokens)
+    return (hits / len(c_tokens)) + (0.5 * num_hits)
+
+
+def _select_top_english_passages(
+    claim_text: str,
+    sources: list[SearchResult],
+    *,
+    limit: int = 5,
+    min_score: float = 0.0,
+) -> list[tuple[SearchResult, str]]:
+    """Pick the best `limit` English prose passages across approved sources."""
+    claim_is_english = is_english_text(claim_text)
+    scored: list[tuple[float, int, SearchResult, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for src in sources:
+        cleaned = _clean_source_prose(src.text)
+        if not cleaned:
             continue
-        seen.add(key)
-        out.append((sc, w))
-        if len(out) >= max_passages:
-            break
-    return out or [(0.0, windows[0])]
+        sents = split_sentences(cleaned)
+        if len(sents) <= 2:
+            windows = [cleaned[:900]]
+        else:
+            windows = []
+            for i in range(len(sents)):
+                w = sents[i]
+                if len(w) < 280 and i + 1 < len(sents):
+                    w = f"{w} {sents[i + 1]}"
+                windows.append(w[:900])
+        # Keep top 2 windows per source so one page doesn't drown out all 5 slots.
+        local: list[tuple[float, str]] = []
+        for w in windows:
+            if claim_is_english and not is_english_text(w):
+                continue
+            sc = _passage_score(claim_text, w)
+            if sc > min_score:
+                local.append((sc, w))
+        local.sort(key=lambda item: item[0], reverse=True)
+        for sc, w in local[:2]:
+            key = (src.source_url, w[:120])
+            if key in seen:
+                continue
+            seen.add(key)
+            scored.append((sc, 0 if src.is_saved_source else 1, src, w))
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    return [(src, w) for _, _, src, w in scored[:limit]]
 
 
-def find_relevant_passages(claim_text: str, source_text: str, max_passages: int = 8) -> list[str]:
-    """Return top prose passages ranked by claim recall + named-entity + year/number match."""
-    return [p for _, p in _score_passages(claim_text, source_text, max_passages=max_passages)]
+def _filter_approved(raw_results: list[SearchResult]) -> list[SearchResult]:
+    out: list[SearchResult] = []
+    for r in raw_results:
+        matched = match_approved_source(r.source_url)
+        if matched is None or not r.is_identifiable_source:
+            continue
+        out.append(
+            SearchResult(
+                source_name=r.source_name or matched["source_name"],
+                source_url=r.source_url,
+                item_ref=r.item_ref,
+                title=r.title,
+                text=r.text,
+                domain=matched["domain"],
+                # Code check (d): sacred-texts.com is People's story only; IGNCA judged by passage.
+                is_folklore=matched["host"] in FOLKLORE_HOSTS,
+                publisher=r.publisher,
+                mediatype=r.mediatype,
+                is_identifiable_source=r.is_identifiable_source,
+                is_saved_source=r.is_saved_source,
+                saved_at=r.saved_at,
+            )
+        )
+    return out
 
 
 @dataclass(frozen=True)
@@ -240,10 +247,21 @@ class VerifiedClaim:
     rewrite_text: str = ""
     review_notice: str = REVIEW_NOTICE
     from_cache: bool = False
+    saved_result_at: Optional[str] = None
+
+
+def _load_saved_result(path: Optional[Path], cache_key: str) -> Optional[dict[str, Any]]:
+    if path is None or not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        item = (data.get("items") or {}).get(cache_key)
+        return item if isinstance(item, dict) else None
+    except (OSError, json.JSONDecodeError):
+        return None
 
 
 def _simple_rewrite(label: str, claim_text: str, source_name: Optional[str], item_ref: Optional[str]) -> str:
-    # Rewrites add no new facts. Unverified claims are flagged, not presented as fact.
     if label == "unverified":
         return f"[We don't know — verify before presenting:] {claim_text.strip()}"
     return build_rewrite(label, claim_text, source_name, item_ref)
@@ -274,12 +292,119 @@ def _unverified(
     )
 
 
+def _make_verdict(
+    s_idx: int,
+    c_idx: int,
+    claim_text: str,
+    label: str,
+    src: SearchResult,
+    quoted: str,
+    mismatches: list[dict[str, Any]],
+) -> VerifiedClaim:
+    now = datetime.now(timezone.utc).isoformat()
+    return VerifiedClaim(
+        sentence_index=s_idx,
+        claim_index=c_idx,
+        claim_text=claim_text,
+        label=label,
+        display_label=SIMPLE_LABELS[label],
+        reason="ok",
+        detected_domain=src.domain,
+        out_of_scope=False,
+        citation={
+            "domain": src.domain,
+            "source_name": src.source_name,
+            "source_url": src.source_url,
+            "item_ref": src.item_ref,
+            "excerpt": quoted,
+            "checked_at": now,
+            "sha256": _sha256(quoted),
+            "is_saved_source": src.is_saved_source,
+            "saved_at": src.saved_at,
+        },
+        mismatches=mismatches if label == "conflicts_with_record" else [],
+        rewrite_text=_simple_rewrite(label, claim_text, src.source_name, src.item_ref),
+        review_notice=REVIEW_NOTICE,
+    )
+
+
+def _evaluate_candidates(
+    s_idx: int,
+    c_idx: int,
+    claim_text: str,
+    domain: str,
+    candidates: list[tuple[SearchResult, str]],
+    llm_adapter: Optional[LLMAdapter],
+) -> VerifiedClaim:
+    claim_is_belief = is_belief_or_supernatural_claim(claim_text)
+
+    if not candidates:
+        return _unverified(s_idx, c_idx, claim_text, domain, "no_evidence")
+
+    # No-LLM mode: exact normalized substring check only.
+    if llm_adapter is None:
+        for src, _ in candidates:
+            if not quote_exists_in_excerpt(claim_text, src.text):
+                continue
+            quoted = claim_text.strip()
+            label = (
+                "local_tradition"
+                if (src.is_folklore or claim_is_belief or is_oral_tradition_passage(quoted))
+                else "documented"
+            )
+            return _make_verdict(s_idx, c_idx, claim_text, label, src, quoted, [])
+        return _unverified(s_idx, c_idx, claim_text, domain, "no_evidence")
+
+    # ONE Gemini call for up to 5 English passages.
+    if hasattr(llm_adapter, "judge_batch"):
+        judgment, llm_err = llm_adapter.judge_batch(
+            claim_text, [(src.source_name, p) for src, p in candidates]
+        )
+    else:
+        # Backwards compatibility for minimal fake test adapters implementing only judge().
+        src0, p0 = candidates[0]
+        judgment, llm_err = llm_adapter.judge(claim_text, p0, src0.source_name)
+
+    if llm_err:
+        return _unverified(s_idx, c_idx, claim_text, domain, llm_err)
+    if judgment is None or judgment.label not in RECORD_LABELS:
+        return _unverified(s_idx, c_idx, claim_text, domain, "no_evidence")
+
+    p_idx = getattr(judgment, "passage_index", 0) or 1
+    if p_idx < 1 or p_idx > len(candidates):
+        p_idx = 1
+    src, chosen_passage = candidates[p_idx - 1]
+    quoted = judgment.quoted_excerpt
+
+    # Code check (a): quote really exists verbatim in that exact passage.
+    if not quote_exists_in_excerpt(quoted, chosen_passage):
+        return _unverified(s_idx, c_idx, claim_text, domain, "quote_not_found")
+
+    label = judgment.label
+
+    # Code check (d): sacred-texts.com is People's story ONLY (never Has proof or Records say different).
+    if src.is_folklore and label in {"documented", "conflicts_with_record"}:
+        label = "local_tradition"
+    # Code check (c): god/miracle/supernatural claims & oral-tradition passages are NEVER Has proof.
+    elif label == "documented" and (claim_is_belief or is_oral_tradition_passage(quoted)):
+        label = "local_tradition"
+
+    # Code check (b): years and numbers must match for Has proof (no word-for-word name check).
+    mismatches = _check_dates_and_numbers(claim_text, quoted)
+    if label == "documented" and mismatches:
+        return _unverified(s_idx, c_idx, claim_text, domain, "mismatch", mismatches=mismatches)
+
+    return _make_verdict(s_idx, c_idx, claim_text, label, src, quoted, mismatches)
+
+
 def verify_single_claim(
     s_idx: int,
     c_idx: int,
     claim_text: str,
     *,
     search_adapter: SearchAdapter,
+    saved_search_adapter: Optional[SearchAdapter] = None,
+    saved_results_path: Optional[Path] = None,
     llm_adapter: Optional[LLMAdapter] = None,
     cache: Optional[TTLCache] = None,
 ) -> VerifiedClaim:
@@ -288,6 +413,25 @@ def verify_single_claim(
         return _unverified(s_idx, c_idx, claim_text, route.domain, "out_of_scope", out_of_scope=True)
 
     cache_key = _sha256(normalize_text(claim_text))
+    saved_item = _load_saved_result(saved_results_path, cache_key)
+    if saved_item is not None:
+        return VerifiedClaim(
+            sentence_index=s_idx,
+            claim_index=c_idx,
+            claim_text=claim_text,
+            label=str(saved_item["label"]),
+            display_label=str(saved_item["display_label"]),
+            reason=str(saved_item.get("reason") or "ok"),
+            detected_domain=str(saved_item.get("detected_domain") or route.domain),
+            out_of_scope=bool(saved_item.get("out_of_scope", False)),
+            citation=saved_item.get("citation"),
+            mismatches=list(saved_item.get("mismatches") or []),
+            rewrite_text=str(saved_item.get("rewrite_text") or ""),
+            review_notice=REVIEW_NOTICE,
+            from_cache=True,
+            saved_result_at=str(saved_item.get("saved_at") or "") or None,
+        )
+
     if cache is not None:
         cached = cache.get(cache_key)
         if isinstance(cached, VerifiedClaim):
@@ -305,210 +449,49 @@ def verify_single_claim(
                 rewrite_text=cached.rewrite_text,
                 review_notice=REVIEW_NOTICE,
                 from_cache=True,
+                saved_result_at=cached.saved_result_at,
             )
 
+    # Check saved real passages FIRST (skips slow live search when a saved passage matches).
+    if saved_search_adapter is not None:
+        saved_raw, saved_err = saved_search_adapter.search(claim_text)
+        if not saved_err and saved_raw:
+            saved_sources = _filter_approved(saved_raw)
+            saved_cands = _select_top_english_passages(
+                claim_text, saved_sources, limit=5, min_score=0.35
+            )
+            if saved_cands:
+                saved_verdict = _evaluate_candidates(
+                    s_idx, c_idx, claim_text, route.domain, saved_cands, llm_adapter
+                )
+                if saved_verdict.label != "unverified" or saved_verdict.reason in ERROR_REASONS:
+                    if cache is not None and saved_verdict.label != "unverified":
+                        cache.set(cache_key, saved_verdict)
+                    return saved_verdict
+
+    # Fallback to live search across the 7 approved domains.
     raw_results, search_err = search_adapter.search(claim_text)
     if search_err:
         return _unverified(s_idx, c_idx, claim_text, route.domain, search_err)
 
-    # Hard allowlist + identifiable-source filter:
-    # ONLY the 7 approved domains AND identifiable published/official sources may back a label.
-    approved_results: list[SearchResult] = []
-    for r in raw_results:
-        matched = match_approved_source(r.source_url)
-        if matched is None:
-            continue
-        if not r.is_identifiable_source:
-            continue
-        approved_results.append(
-            SearchResult(
-                source_name=r.source_name or matched["source_name"],
-                source_url=r.source_url,
-                item_ref=r.item_ref,
-                title=r.title,
-                text=r.text,
-                domain=matched["domain"],
-                is_folklore=r.is_folklore or matched["host"] in FOLKLORE_HOSTS,
-                publisher=r.publisher,
-                mediatype=r.mediatype,
-                is_identifiable_source=r.is_identifiable_source,
-                is_saved_source=r.is_saved_source,
-                saved_at=r.saved_at,
-            )
-        )
-
-    # Always sort English + UNESCO -> ASI -> Archives -> IGNCA -> sacred-texts.
-    approved_results.sort(key=_source_sort_key)
-    claim_is_english = is_english_text(claim_text)
-
-    if not approved_results:
-        return _unverified(s_idx, c_idx, claim_text, route.domain, "no_evidence")
-
-    last_reason = "no_evidence"
-    last_mismatches: list[dict[str, Any]] = []
-    claim_is_belief = is_belief_or_supernatural_claim(claim_text)
-
-    # No-LLM mode: check exact normalized substring directly in source text in priority order.
-    if llm_adapter is None:
-        for src in approved_results:
-            if not quote_exists_in_excerpt(claim_text, src.text):
-                continue
-            quoted = claim_text.strip()
-            label = (
-                "local_tradition"
-                if (src.is_folklore or claim_is_belief or is_oral_tradition_passage(quoted))
-                else "documented"
-            )
-            now = datetime.now(timezone.utc).isoformat()
-            verdict = VerifiedClaim(
-                sentence_index=s_idx,
-                claim_index=c_idx,
-                claim_text=claim_text,
-                label=label,
-                display_label=SIMPLE_LABELS[label],
-                reason="ok",
-                detected_domain=src.domain,
-                out_of_scope=False,
-                citation={
-                    "domain": src.domain,
-                    "source_name": src.source_name,
-                    "source_url": src.source_url,
-                    "item_ref": src.item_ref,
-                    "excerpt": quoted,
-                    "checked_at": now,
-                    "sha256": _sha256(quoted),
-                    "is_saved_source": src.is_saved_source,
-                    "saved_at": src.saved_at,
-                },
-                mismatches=[],
-                rewrite_text=_simple_rewrite(label, claim_text, src.source_name, src.item_ref),
-                review_notice=REVIEW_NOTICE,
-            )
-            if cache is not None:
-                cache.set(cache_key, verdict)
-            return verdict
-        return _unverified(s_idx, c_idx, claim_text, route.domain, "no_evidence")
-
-    # LLM mode: preserve source priority tier (English first, UNESCO -> ASI -> Archives -> IGNCA -> sacred-texts),
-    # rank candidate passages across sources WITHIN each tier by score (prefer live over saved on ties),
-    # cap total LLM calls per claim, and short-circuit immediately on quota_error.
-    candidates: list[tuple[tuple[int, int], float, int, SearchResult, str]] = []
-    seen_passages: set[tuple[str, str]] = set()
-    for src in approved_results:
-        tier = _source_sort_key(src)
-        for sc, passage in _score_passages(claim_text, src.text, max_passages=4):
-            if claim_is_english and not is_english_text(passage):
-                continue
-            if not passage_mentions_entity(claim_text, passage):
-                continue
-            pkey = (src.source_url, passage[:120])
-            if pkey in seen_passages:
-                continue
-            seen_passages.add(pkey)
-            candidates.append((tier, -sc, 1 if src.is_saved_source else 0, src, passage))
-
-    candidates.sort(key=lambda item: (item[0], item[1], item[2]))
-
-    llm_calls = 0
-    max_llm_calls = 6
-    for _, _, _, src, passage in candidates:
-        if llm_calls >= max_llm_calls:
-            break
-        llm_calls += 1
-        judgment, llm_err = llm_adapter.judge(claim_text, passage, src.source_name)
-        if llm_err:
-            if llm_err == "quota_error":
-                return _unverified(s_idx, c_idx, claim_text, route.domain, "quota_error")
-            last_reason = llm_err
-            continue
-        if judgment is None or judgment.label not in RECORD_LABELS:
-            continue
-        # Same-subject & exact-claim rules apply to EVERY label (incl. conflicts_with_record).
-        if not judgment.same_subject:
-            last_reason = "not_same_subject"
-            continue
-        if not judgment.directly_matches_claim:
-            last_reason = "not_direct_support"
-            continue
-        if judgment.label == "documented" and not judgment.covers_all_parts:
-            last_reason = "incomplete_support"
-            continue
-        # Quoted excerpt MUST exist verbatim in fetched text (verified by code).
-        if not quote_exists_in_excerpt(judgment.quoted_excerpt, passage):
-            last_reason = "quote_not_found"
-            continue
-        label = judgment.label
-        quoted = judgment.quoted_excerpt
-
-        # Nuanced IGNCA rule:
-        # - sacred-texts.com (is_folklore=True) stays People's story ONLY (never Has proof or Records say different).
-        # - ignca.gov.in ASI/scholarly publications CAN support Has proof when factual.
-        # - ignca.gov.in non-ASI/non-scholarly pages stay We don't know if unsure,
-        #   or People's story when recording a legend/belief/oral account.
-        is_ignca = "ignca.gov.in" in src.source_url.lower()
-        if src.is_folklore and label in {"documented", "conflicts_with_record"}:
-            label = "local_tradition"
-        elif label == "documented":
-            if claim_is_belief or is_oral_tradition_passage(quoted):
-                label = "local_tradition"
-            elif is_ignca and not is_ignca_scholarly_or_asi(src.source_url, src.title, quoted):
-                last_reason = "unverified_ignca_source"
-                continue
-
-        # Rule: different date, number, or name can NEVER be Documented.
-        mismatches = compare_facts(claim_text, quoted, quoted)
-        if label == "documented" and mismatches:
-            last_reason = "mismatch"
-            last_mismatches = mismatches
-            continue
-
-        now = datetime.now(timezone.utc).isoformat()
-        verdict = VerifiedClaim(
-            sentence_index=s_idx,
-            claim_index=c_idx,
-            claim_text=claim_text,
-            label=label,
-            display_label=SIMPLE_LABELS[label],
-            reason="ok",
-            detected_domain=src.domain,
-            out_of_scope=False,
-            citation={
-                "domain": src.domain,
-                "source_name": src.source_name,
-                "source_url": src.source_url,
-                "item_ref": src.item_ref,
-                "excerpt": quoted,
-                "checked_at": now,
-                "sha256": _sha256(quoted),
-                "is_saved_source": src.is_saved_source,
-                "saved_at": src.saved_at,
-            },
-            mismatches=mismatches if label == "conflicts_with_record" else [],
-            rewrite_text=_simple_rewrite(label, claim_text, src.source_name, src.item_ref),
-            review_notice=REVIEW_NOTICE,
-        )
-        if cache is not None:
-            cache.set(cache_key, verdict)
-        return verdict
-
-    return _unverified(
-        s_idx,
-        c_idx,
-        claim_text,
-        route.domain,
-        last_reason,
-        mismatches=last_mismatches,
-    )
+    approved = _filter_approved(raw_results)
+    candidates = _select_top_english_passages(claim_text, approved, limit=5)
+    verdict = _evaluate_candidates(s_idx, c_idx, claim_text, route.domain, candidates, llm_adapter)
+    if cache is not None and verdict.label != "unverified":
+        cache.set(cache_key, verdict)
+    return verdict
 
 
 def verify_input(
     text: str,
     *,
     search_adapter: SearchAdapter,
+    saved_search_adapter: Optional[SearchAdapter] = None,
+    saved_results_path: Optional[Path] = None,
     llm_adapter: Optional[LLMAdapter] = None,
     cache: Optional[TTLCache] = None,
 ) -> dict[str, Any]:
-    """Run the full visitor/guide pipeline on one or more sentences."""
+    """Run the simplified visitor/guide pipeline on one or more sentences."""
     sentences_out: list[dict[str, Any]] = []
     for s_idx, sent in enumerate(split_sentences(text)):
         claims_out: list[VerifiedClaim] = []
@@ -519,6 +502,8 @@ def verify_input(
                     c_idx,
                     claim_text,
                     search_adapter=search_adapter,
+                    saved_search_adapter=saved_search_adapter,
+                    saved_results_path=saved_results_path,
                     llm_adapter=llm_adapter,
                     cache=cache,
                 )
@@ -559,6 +544,7 @@ def verify_input(
                         "rewrite_text": c.rewrite_text,
                         "review_notice": c.review_notice,
                         "from_cache": c.from_cache,
+                        "saved_result_at": c.saved_result_at,
                     }
                     for c in claims_out
                 ],
