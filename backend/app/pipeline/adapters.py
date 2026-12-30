@@ -689,6 +689,154 @@ def _source_sort_key(r: SearchResult) -> tuple[int, int, int]:
     return (saved_rank, lang_rank, rank)
 
 
+class WikipediaDiscoveryAdapter:
+    """Option A discovery adapter: uses Wikipedia & Wikidata ONLY to find links to the 7 approved sources.
+
+    Wikipedia and Wikidata pages themselves are NEVER returned as citations or sources.
+    """
+
+    WIKI_API = "https://en.wikipedia.org/w/api.php"
+    WIKIDATA_API = "https://www.wikidata.org/w/api.php"
+    TAVILY_EXTRACT_URL = "https://api.tavily.com/extract"
+
+    def __init__(
+        self,
+        *,
+        tavily_api_key: str = "",
+        max_urls: int = 2,
+        timeout_seconds: float = 5.0,
+        transport: Optional[httpx.BaseTransport] = None,
+    ) -> None:
+        self.tavily_api_key = tavily_api_key
+        self.max_urls = max(1, min(max_urls, 4))
+        self.timeout_seconds = timeout_seconds
+        self.transport = transport
+
+    def _discover_approved_urls(self, client: httpx.Client, query: str) -> list[str]:
+        found: list[str] = []
+        seen: set[str] = set()
+
+        def _add(url: str) -> None:
+            u = (url or "").strip()
+            if not u or u in seen:
+                return
+            matched = match_approved_source(u)
+            if matched is None:
+                return
+            seen.add(u)
+            found.append(u)
+
+        terms = " ".join(extract_search_terms(query, max_terms=4)) or (query or "").strip()[:100]
+
+        # 1. Wikidata: check P757 (UNESCO World Heritage ID) and P856 (official website).
+        try:
+            wd_s = client.get(
+                self.WIKIDATA_API,
+                params={"action": "wbsearchentities", "search": terms, "language": "en", "limit": "1", "format": "json"},
+            )
+            if wd_s.status_code == 200:
+                hits = wd_s.json().get("search") or []
+                if hits:
+                    qid = str(hits[0].get("id") or "").strip()
+                    if qid:
+                        wd_e = client.get(
+                            self.WIKIDATA_API,
+                            params={"action": "wbgetentities", "ids": qid, "props": "claims", "format": "json"},
+                        )
+                        if wd_e.status_code == 200:
+                            claims = ((wd_e.json().get("entities") or {}).get(qid) or {}).get("claims") or {}
+                            for c in claims.get("P757") or []:
+                                unesco_id = ((c.get("mainsnak") or {}).get("datavalue") or {}).get("value")
+                                if unesco_id:
+                                    _add(f"https://whc.unesco.org/en/list/{str(unesco_id).strip()}/")
+                            for c in claims.get("P856") or []:
+                                official_url = ((c.get("mainsnak") or {}).get("datavalue") or {}).get("value")
+                                if isinstance(official_url, str):
+                                    _add(official_url)
+        except Exception:
+            pass
+
+        # 2. Wikipedia external reference links (keep ONLY our 7 approved domains).
+        try:
+            wp_s = client.get(
+                self.WIKI_API,
+                params={"action": "query", "list": "search", "srsearch": terms, "srlimit": "2", "format": "json"},
+            )
+            if wp_s.status_code == 200:
+                titles = [str(h.get("title") or "") for h in (wp_s.json().get("query") or {}).get("search") or [] if h.get("title")]
+                if titles:
+                    wp_l = client.get(
+                        self.WIKI_API,
+                        params={"action": "query", "titles": "|".join(titles[:2]), "prop": "extlinks", "ellimit": "150", "format": "json"},
+                    )
+                    if wp_l.status_code == 200:
+                        for page in ((wp_l.json().get("query") or {}).get("pages") or {}).values():
+                            for ext in page.get("extlinks") or []:
+                                url = ext.get("url") or ext.get("*") or ""
+                                if isinstance(url, str):
+                                    _add(url)
+        except Exception:
+            pass
+
+        # Prefer UNESCO / ASI / archives first.
+        def _url_rank(u: str) -> int:
+            low = u.lower()
+            if "whc.unesco.org" in low:
+                return 0
+            if "bharatshri.asi.gov.in" in low:
+                return 1
+            if "ignca.gov.in" in low:
+                return 2
+            return 3
+
+        found.sort(key=_url_rank)
+        return found[: self.max_urls]
+
+    def search(self, query: str) -> tuple[list[SearchResult], Optional[str]]:
+        results: list[SearchResult] = []
+        with httpx.Client(
+            timeout=self.timeout_seconds,
+            transport=self.transport,
+            follow_redirects=True,
+            headers={"User-Agent": "TrinetraBot/0.1 (heritage citation checker)"},
+        ) as client:
+            urls = self._discover_approved_urls(client, query)
+            if not urls:
+                return [], None
+
+            # Use Tavily Extract when configured (handles Cloudflare pages like whc.unesco.org).
+            if self.tavily_api_key:
+                try:
+                    ext_resp = client.post(
+                        self.TAVILY_EXTRACT_URL,
+                        json={"api_key": self.tavily_api_key, "urls": urls},
+                    )
+                    if ext_resp.status_code == 200:
+                        for item in ext_resp.json().get("results") or []:
+                            u = str(item.get("url") or "").strip()
+                            matched = match_approved_source(u)
+                            if matched is None or matched["host"] == "archive.org":
+                                continue
+                            raw_text = str(item.get("raw_content") or "").strip()[:80_000]
+                            if not raw_text:
+                                continue
+                            ref = urlparse(u).path.strip("/") or matched["source_name"]
+                            results.append(
+                                SearchResult(
+                                    source_name=matched["source_name"],
+                                    source_url=u,
+                                    item_ref=ref,
+                                    title=matched["source_name"],
+                                    text=raw_text,
+                                    domain=matched["domain"],
+                                    is_folklore=bool(matched["is_folklore"]),
+                                )
+                            )
+                except Exception:
+                    pass
+        return results, None
+
+
 class CompositeSearchAdapter:
     """Combines multiple SearchAdapters in parallel, deduplicating by source_url."""
 

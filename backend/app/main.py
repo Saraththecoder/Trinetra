@@ -42,6 +42,7 @@ from .pipeline import (
     SavedSourcesSearchAdapter,
     TTLCache,
     TavilySearchAdapter,
+    WikipediaDiscoveryAdapter,
     verify_input,
 )
 from .pipeline.extras import find_nearby_site, suggest_follow_up_questions
@@ -104,6 +105,14 @@ def create_app(settings: Optional[Settings] = None, repository=None) -> FastAPI:
             limit=2, timeout_seconds=min(cfg.request_timeout_seconds, 5.0)
         )
     )
+    if cfg.tavily_api_key:
+        search_adapters.append(
+            WikipediaDiscoveryAdapter(
+                tavily_api_key=cfg.tavily_api_key,
+                max_urls=2,
+                timeout_seconds=min(cfg.request_timeout_seconds, 5.0),
+            )
+        )
     app.state.saved_search_adapter = SavedSourcesSearchAdapter(
         ROOT_DIR / "data" / "saved_sources.json"
     )

@@ -783,3 +783,70 @@ def test_public_voice_endpoints_return_503_when_sarvam_key_unset():
     )
     assert r_stt.status_code == 503
     assert r_stt.json()["error"]["code"] == "VOICE_NOT_CONFIGURED"
+
+
+def test_wikipedia_wikidata_discovery_only_cites_approved_sources():
+    from app.pipeline import WikipediaDiscoveryAdapter
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        url = str(req.url)
+        if "wbsearchentities" in url:
+            return httpx.Response(200, json={"search": [{"id": "Q123"}]})
+        if "wbgetentities" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "entities": {
+                        "Q123": {
+                            "claims": {
+                                "P757": [{"mainsnak": {"datavalue": {"value": "250"}}}],
+                                "P856": [{"mainsnak": {"datavalue": {"value": "https://random-blog.example/temple"}}}],
+                            }
+                        }
+                    }
+                },
+            )
+        if "list=search" in url:
+            return httpx.Response(200, json={"query": {"search": [{"title": "Brihadisvara Temple"}]}})
+        if "prop=extlinks" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "query": {
+                        "pages": {
+                            "1": {
+                                "extlinks": [
+                                    {"url": "https://random-blog.example/ignore-me"},
+                                    {"url": "https://en.wikipedia.org/wiki/Should_Never_Be_Cited"},
+                                    {"url": "https://whc.unesco.org/en/list/250/"},
+                                ]
+                            }
+                        }
+                    }
+                },
+            )
+        if "api.tavily.com/extract" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "url": "https://whc.unesco.org/en/list/250/",
+                            "raw_content": "The Brihadisvara temple at Thanjavur is a UNESCO World Heritage site.",
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(404)
+
+    adapter = WikipediaDiscoveryAdapter(
+        tavily_api_key="test-key",
+        transport=httpx.MockTransport(handler),
+    )
+    res, err = adapter.search("Brihadisvara temple Thanjavur")
+    assert err is None
+    assert len(res) == 1
+    assert res[0].source_name == "UNESCO World Heritage Centre"
+    assert res[0].source_url == "https://whc.unesco.org/en/list/250/"
+    assert "wikipedia" not in res[0].source_url.lower()
+    assert "wikidata" not in res[0].source_url.lower()

@@ -13,6 +13,7 @@ from .adapters import (
     SearchResult,
     TTLCache,
     TavilySearchAdapter,
+    WikipediaDiscoveryAdapter,
 )
 from .verify import is_oral_tradition_passage, verify_input, verify_single_claim
 
@@ -29,6 +30,7 @@ __all__ = [
     "SearchResult",
     "TTLCache",
     "TavilySearchAdapter",
+    "WikipediaDiscoveryAdapter",
     "is_oral_tradition_passage",
     "verify_input",
     "verify_single_claim",

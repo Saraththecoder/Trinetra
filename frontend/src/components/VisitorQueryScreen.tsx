@@ -654,7 +654,7 @@ export function VisitorQueryScreen({
       />
 
       {/* Centered Symmetric Hero Header */}
-      <header className="relative overflow-hidden">
+      <header className="relative z-10 overflow-hidden">
         <div
           aria-hidden="true"
           className="trinetra-hero-bg pointer-events-none absolute inset-0 bg-cover bg-bottom bg-no-repeat opacity-95"
@@ -671,7 +671,7 @@ export function VisitorQueryScreen({
           }}
         />
 
-        <div className="relative z-20 mx-auto max-w-[540px] px-4 pb-14 pt-4 sm:max-w-[700px] sm:px-6 sm:pt-5 lg:max-w-[1140px] lg:pb-16 lg:pt-6">
+        <div className="relative z-10 mx-auto max-w-[540px] px-4 pb-12 pt-4 sm:max-w-[700px] sm:px-6 sm:pt-5 lg:max-w-[1140px] lg:pb-14 lg:pt-6">
           {/* Top 3-column bar — vertically centered baseline */}
           <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
             {/* Left hamburger button */}
@@ -727,12 +727,12 @@ export function VisitorQueryScreen({
         </div>
       </header>
 
-      <main className="relative z-10 mx-auto max-w-[540px] space-y-4 px-4 sm:max-w-[700px] sm:px-6 lg:max-w-[1140px] lg:space-y-6">
-        {/* Search pill overlapping bottom edge of hero — centered on desktop */}
+      <main className="relative z-20 mx-auto max-w-[540px] space-y-4 px-4 sm:max-w-[700px] sm:px-6 lg:max-w-[1140px] lg:space-y-6">
+        {/* Search pill overlapping bottom edge of hero — always sits ABOVE header */}
         {tab === "home" && (
-          <section className="trinetra-enter mx-auto -mt-8 max-w-[760px]" style={{ animationDelay: "50ms" }}>
+          <section className="trinetra-enter relative z-30 mx-auto -mt-7 max-w-[760px]" style={{ animationDelay: "50ms" }}>
             <form onSubmit={handleSubmit}>
-              <div className="trinetra-search-shell flex min-h-[58px] items-center gap-2 rounded-[28px] border border-[#e2d6bc] bg-[#fdfaf3] py-2 pl-3.5 pr-2 shadow-[0_12px_30px_-14px_rgba(42,32,16,0.28)] sm:gap-3 sm:pl-4">
+              <div className="trinetra-search-shell relative flex min-h-[58px] flex-nowrap items-center gap-2 rounded-[28px] border border-[#e2d6bc] bg-[#fdfaf3] py-2 pl-3.5 pr-2 shadow-[0_12px_30px_-14px_rgba(42,32,16,0.28)] sm:gap-3 sm:pl-4">
                 <span className="flex h-8 w-7 shrink-0 items-center justify-center sm:h-9 sm:w-8">
                   <svg className="h-5 w-5 text-[#c99834] sm:h-6 sm:w-6" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                     <path d="M12 2l1.8 5.6L19 9.5l-5.2 1.9L12 17l-1.8-5.6L5 9.5l5.2-1.9L12 2zm6.5 11.5l.8 2.4 2.4.8-2.4.8-.8 2.4-.8-2.4-2.4-.8 2.4-.8.8-2.4z" />
@@ -741,11 +741,11 @@ export function VisitorQueryScreen({
                 <label htmlFor="public-query" className="sr-only">
                   {s.searchPlaceholder}
                 </label>
-                <div className="relative flex min-h-[40px] min-w-0 flex-1 items-center">
+                <div className="relative flex min-h-[42px] min-w-0 flex-1 items-center">
                   {!query && (
                     <span
                       aria-hidden="true"
-                      className="pointer-events-none absolute inset-x-0 flex items-center text-[12.5px] leading-[1.35] text-[#787061] sm:text-[14.5px]"
+                      className="pointer-events-none absolute inset-0 flex items-center text-[12.5px] leading-[1.35] text-[#787061] sm:text-[14.5px]"
                     >
                       <span className="line-clamp-2">{s.searchPlaceholder}</span>
                     </span>
@@ -764,7 +764,7 @@ export function VisitorQueryScreen({
                         void runCheck(query);
                       }
                     }}
-                    className="relative z-10 block max-h-[84px] w-full resize-none overflow-y-auto bg-transparent py-2 text-[13.5px] leading-[1.4] text-[#172821] focus:outline-none sm:text-[15px]"
+                    className="relative z-10 block min-h-[40px] max-h-[84px] w-full resize-none overflow-y-auto bg-transparent py-2.5 text-[13.5px] leading-[1.4] text-[#172821] focus:outline-none sm:text-[15px]"
                   />
                 </div>
                 <button
@@ -773,7 +773,7 @@ export function VisitorQueryScreen({
                   onClick={() => void toggleRecording()}
                   aria-label={recording ? s.voiceMicStop : s.voiceMicStart}
                   title={recording ? s.voiceMicStop : s.voiceMicStart}
-                  className={`trinetra-pill-btn flex h-10 w-10 shrink-0 items-center justify-center self-center rounded-full border shadow-sm focus:outline-none focus:ring-2 focus:ring-[#c69a3f]/50 disabled:opacity-55 sm:h-11 sm:w-11 ${
+                  className={`trinetra-pill-btn relative z-20 flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center self-center rounded-full border shadow-sm focus:outline-none focus:ring-2 focus:ring-[#c69a3f]/50 disabled:opacity-55 sm:h-11 sm:w-11 ${
                     recording
                       ? "animate-pulse border-rose-400 bg-rose-600 text-white"
                       : "border-[#dfd2b6] bg-[#f6efe2] text-[#133227] hover:bg-[#efe3c8]"
@@ -795,7 +795,7 @@ export function VisitorQueryScreen({
                   type="submit"
                   disabled={busy || recording || transcribing}
                   aria-label={s.verifyAria}
-                  className="trinetra-pill-btn trinetra-send-btn flex h-10 w-10 shrink-0 items-center justify-center self-center rounded-full bg-[#133227] text-white shadow-sm hover:bg-[#1b4436] focus:outline-none focus:ring-2 focus:ring-[#133227]/40 disabled:opacity-65 sm:h-11 sm:w-11"
+                  className="trinetra-pill-btn trinetra-send-btn relative z-20 flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center self-center rounded-full bg-[#133227] text-white shadow-sm hover:bg-[#1b4436] focus:outline-none focus:ring-2 focus:ring-[#133227]/40 disabled:opacity-65 sm:h-11 sm:w-11"
                 >
                   {busy ? (
                     <svg className="h-5 w-5 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
