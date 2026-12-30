@@ -242,16 +242,14 @@ function verdictMeta(
 
 export function VisitorQueryScreen({
   language = "en",
-  isGuideSignedIn,
-  onOpenGuide,
   onReplayIntro,
   onWatchGuideVideo,
   onChangeLanguage,
   currentLanguageLabel,
 }: {
   language?: AppLanguage;
-  isGuideSignedIn: boolean;
-  onOpenGuide: () => void;
+  isGuideSignedIn?: boolean;
+  onOpenGuide?: () => void;
   onReplayIntro?: () => void;
   onWatchGuideVideo?: () => void;
   onChangeLanguage?: () => void;
@@ -494,18 +492,7 @@ export function VisitorQueryScreen({
             </button>
 
             {/* Right spacer keeps logo centered */}
-            <div className="justify-self-end">
-              {isGuideSignedIn && (
-                <button
-                  type="button"
-                  onClick={onOpenGuide}
-                  className="trinetra-pill-btn inline-flex items-center gap-1.5 rounded-full border border-[#e3d9c3] bg-[#fdfaf3]/92 px-3 py-1.5 text-[11px] font-semibold text-[#172821] shadow-sm backdrop-blur-sm hover:bg-white focus:outline-none focus:ring-2 focus:ring-[#c69a3f]/50 sm:text-xs"
-                >
-                  <span className="h-2 w-2 shrink-0 rounded-full bg-[#2f9d66]" aria-hidden="true" />
-                  <span className="whitespace-nowrap">Guide checker</span>
-                </button>
-              )}
-            </div>
+            <div className="justify-self-end" aria-hidden="true" />
           </div>
 
           {/* Centered Hero Display Headline */}
@@ -636,13 +623,6 @@ export function VisitorQueryScreen({
             <p className="mt-4 rounded-xl border border-[#e3cfa3] bg-[#f7efda] px-3.5 py-2.5 text-xs font-medium text-[#523d10]">
               {s.aboutNote}
             </p>
-            <button
-              type="button"
-              onClick={onOpenGuide}
-              className="trinetra-pill-btn mt-4 rounded-full bg-[#133227] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#1b4436]"
-            >
-              {isGuideSignedIn ? s.menuGuideChecker : s.menuGuideSignIn}
-            </button>
           </section>
         )}
 
@@ -1252,18 +1232,9 @@ export function VisitorQueryScreen({
           )}
         </div>
 
-        {/* Bottom anchored Guide sign in CTA */}
-        <div className="border-t border-[#ece2cd] bg-[#faf5ea] p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-          <button
-            type="button"
-            onClick={() => {
-              setMenuOpen(false);
-              onOpenGuide();
-            }}
-            className="trinetra-pill-btn flex min-h-[48px] w-full items-center justify-center rounded-full bg-[#133227] px-5 text-sm font-semibold text-white shadow-sm hover:bg-[#1b4436] focus:outline-none focus:ring-2 focus:ring-[#133227]/40"
-          >
-            {isGuideSignedIn ? s.menuGuideChecker : s.menuGuideSignIn}
-          </button>
+        {/* Bottom notice */}
+        <div className="border-t border-[#ece2cd] bg-[#faf5ea] px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] text-center text-[11px] font-medium text-[#645a49]">
+          {s.autoCheckedNotice}
         </div>
       </aside>
 
