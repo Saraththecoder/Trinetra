@@ -61,6 +61,13 @@ def test_near_me_matches_pilot_site_and_does_not_store_coordinates():
     assert near.json()["suggested_site"]["site_id"] == "tiruvannamalai"
     assert len(near.json()["suggested_site"]["suggested_questions"]) == 3
 
+    # Near Tirumala / Tirupati
+    tiru = client.post("/public/near-me", json={"lat": 13.68, "lon": 79.35})
+    assert tiru.status_code == 200
+    assert tiru.json()["matched"] is True
+    assert tiru.json()["suggested_site"]["site_id"] == "tirumala"
+    assert "Tirumala" in tiru.json()["suggested_site"]["name"]
+
     # Far away
     far = client.post("/public/near-me", json={"lat": 51.5074, "lon": -0.1278})
     assert far.status_code == 200
