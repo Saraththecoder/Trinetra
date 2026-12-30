@@ -279,14 +279,18 @@ def create_app(settings: Optional[Settings] = None, repository=None) -> FastAPI:
             cache=request.app.state.pipeline_cache,
             language=payload.language,
         )
-        # Attach 3 neutral follow-up questions based on first claim's domain & label.
+        # Attach 3 neutral, location-scoped follow-up questions based on checked claim.
         first_domain = "archives_history"
         first_label = "unverified"
+        subject_query = payload.query
         if result["sentences"] and result["sentences"][0]["claims"]:
             c0 = result["sentences"][0]["claims"][0]
             first_domain = c0["detected_domain"]
             first_label = c0["label"]
-        result["follow_up_questions"] = suggest_follow_up_questions(first_domain, first_label)
+            subject_query = c0.get("translated_query") or c0.get("claim_text") or payload.query
+        result["follow_up_questions"] = suggest_follow_up_questions(
+            first_domain, first_label, subject_query
+        )
         return result
 
     @app.post("/public/near-me")

@@ -31,6 +31,14 @@ def test_follow_ups_always_three_neutral_questions():
             assert all(q.endswith("?") for q in qs)
             assert all("fake" not in q.lower() for q in qs)
 
+    scoped = suggest_follow_up_questions(
+        "inscriptions_archaeology",
+        "documented",
+        "Hampi was the capital of the Vijayanagara Empire.",
+    )
+    assert len(scoped) == 3
+    assert all("Hampi" in q for q in scoped)
+
 
 def test_public_check_returns_three_follow_ups():
     app = create_app(_make_settings())

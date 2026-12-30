@@ -1237,8 +1237,15 @@ export function VisitorQueryScreen({
                     key={q}
                     type="button"
                     onClick={() => {
-                      setQuery(q);
-                      void runCheck(q);
+                      // When viewing non-English UI defaults after a result, anchor the follow-up to the checked topic.
+                      const activeClaim = result?.sentences?.[0]?.claims?.[0];
+                      const activeTopic = activeClaim?.translated_query || activeClaim?.claim_text || "";
+                      const finalQ =
+                        language !== "en" && activeTopic
+                          ? `${activeTopic} — ${q}`
+                          : q;
+                      setQuery(finalQ);
+                      void runCheck(finalQ);
                     }}
                     className="trinetra-row flex w-full items-center justify-between gap-3 rounded-xl border border-[#e3dcc8] bg-[#fdfaf3] px-4 py-2.5 text-left text-[13px] font-medium text-[#22201b]"
                   >
