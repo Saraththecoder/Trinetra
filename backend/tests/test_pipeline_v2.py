@@ -961,3 +961,14 @@ def test_tier2_wikipedia_fallback_never_marks_has_proof():
     res, err = live_a.search("Amaravati capital Andhra Pradesh")
     assert err is None and len(res) == 2
     assert {r.source_name for r in res} == {"Wikipedia", "Wikidata"}
+
+
+def test_conversational_filler_words_stripped_for_search():
+    from app.pipeline.adapters import clean_conversational_query, extract_search_terms
+
+    raw = "Hey bro, my tour guide told me Tanjavur was built in 1900s, is that true?"
+    assert clean_conversational_query(raw) == "Tanjavur was built in 1900s"
+    terms = [t.lower() for t in extract_search_terms(raw)]
+    assert "tanjavur" in terms
+    for bad in ("hey", "bro", "guide", "tour", "told", "true"):
+        assert bad not in terms

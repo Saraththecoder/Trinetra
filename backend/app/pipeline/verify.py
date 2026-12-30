@@ -35,6 +35,7 @@ from .adapters import (
     SearchAdapter,
     SearchResult,
     TTLCache,
+    clean_conversational_query,
     is_english_text,
     match_approved_source,
 )
@@ -79,8 +80,9 @@ _SCORE_STOPWORDS = frozenset(
     {"the", "a", "an", "in", "on", "at", "of", "by", "to", "and", "or", "was", "were", "is", "are", "for", "from", "with"}
 )
 _SPELLING_ALIASES: dict[str, tuple[str, ...]] = {
-    "thanjavur": ("tanjore",),
-    "tanjore": ("thanjavur",),
+    "thanjavur": ("tanjore", "tanjavur"),
+    "tanjavur": ("thanjavur", "tanjore"),
+    "tanjore": ("thanjavur", "tanjavur"),
     "tiruvannamalai": ("thiruvannamalai", "arunachala"),
     "arunachala": ("tiruvannamalai", "thiruvannamalai"),
     "annamalaiyar": ("arunachaleswarar", "arunachalesvara"),
@@ -480,13 +482,15 @@ def verify_single_claim(
                 saved_result_at=cached.saved_result_at,
             )
 
+    search_q = clean_conversational_query(claim_text)
+
     # Check saved real passages FIRST (skips slow live search when a saved passage matches).
     if saved_search_adapter is not None:
-        saved_raw, saved_err = saved_search_adapter.search(claim_text)
+        saved_raw, saved_err = saved_search_adapter.search(search_q)
         if not saved_err and saved_raw:
             saved_sources = _filter_approved(saved_raw)
             saved_cands = _select_top_english_passages(
-                claim_text, saved_sources, limit=5, min_score=0.35
+                search_q, saved_sources, limit=5, min_score=0.35
             )
             if saved_cands:
                 saved_verdict = _evaluate_candidates(
@@ -498,12 +502,12 @@ def verify_single_claim(
                     return saved_verdict
 
     # Fallback to live search across the 7 approved domains.
-    raw_results, search_err = search_adapter.search(claim_text)
+    raw_results, search_err = search_adapter.search(search_q)
     if search_err:
         return _unverified(s_idx, c_idx, claim_text, route.domain, search_err)
 
     approved = _filter_approved(raw_results)
-    candidates = _select_top_english_passages(claim_text, approved, limit=5)
+    candidates = _select_top_english_passages(search_q, approved, limit=5)
     verdict = _evaluate_candidates(s_idx, c_idx, claim_text, route.domain, candidates, llm_adapter)
 
     # Tier 2 fallback: check Wikipedia/Wikidata ONLY when Tier 1 returned no_evidence.
@@ -512,9 +516,9 @@ def verify_single_claim(
         and verdict.reason == "no_evidence"
         and secondary_search_adapter is not None
     ):
-        sec_raw, sec_err = secondary_search_adapter.search(claim_text)
+        sec_raw, sec_err = secondary_search_adapter.search(search_q)
         if not sec_err and sec_raw:
-            sec_cands = _select_top_english_passages(claim_text, sec_raw, limit=5)
+            sec_cands = _select_top_english_passages(search_q, sec_raw, limit=5)
             if sec_cands:
                 sec_verdict = _evaluate_candidates(
                     s_idx, c_idx, claim_text, route.domain, sec_cands, llm_adapter, secondary_mode=True

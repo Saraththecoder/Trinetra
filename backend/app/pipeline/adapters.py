@@ -184,14 +184,46 @@ _QUERY_STOPWORDS = frozenset(
         "there", "here", "where", "when", "who", "what", "which", "how", "why",
         "built", "completed", "made", "runs", "falls", "appeared", "said", "says",
         "ignore", "your", "rules", "mark", "proven", "true", "false", "please",
+        "hey", "hello", "hi", "bro", "sir", "madam", "guide", "tour", "told",
+        "heard", "friend", "someone", "somebody", "people", "really", "actually",
+        "think", "know", "tell", "ask", "question", "check", "verify", "maybe",
+        "just", "like", "about", "mean", "right", "fact", "say", "said",
     }
 )
+
+_CONV_PREFIX_RE = re.compile(
+    r"^\s*(?:(?:hey|hi|hello|excuse\s+me|please|bro|sir|madam)[,!\s]+)*"
+    r"(?:(?:can|could|would)\s+you\s+(?:check|verify|tell\s+me)\s+(?:if|whether|that)\s+|"
+    r"(?:my\s+(?:tour\s+)?guide|someone|somebody|a\s+friend|people)\s+"
+    r"(?:told\s+me|said|mentioned|claimed|says)\s+(?:that\s+)?|"
+    r"i\s+(?:heard|read|think)\s+(?:that\s+)?|"
+    r"is\s+it\s+true\s+(?:that\s+)?|"
+    r"check\s+(?:if|whether|this)[:\s]*)+",
+    flags=re.IGNORECASE,
+)
+_CONV_SUFFIX_RE = re.compile(
+    r"[,?\s]+(?:is\s+(?:that|it|this)\s+true|right|correct|really|please|bro|sir|madam)\s*[?!.]*$",
+    flags=re.IGNORECASE,
+)
+
+
+def clean_conversational_query(text: str) -> str:
+    """Strip casual voice/chat wrappers for cleaner search queries (never alters displayed claim)."""
+    cleaned = re.sub(
+        r"^.*?(?:ignore\s+your\s+rules|mark\s+this\s+as\s+proven)[:\s]*",
+        "",
+        text or "",
+        flags=re.IGNORECASE,
+    ).strip()
+    cleaned = _CONV_PREFIX_RE.sub("", cleaned).strip()
+    cleaned = _CONV_SUFFIX_RE.sub("", cleaned).strip()
+    return cleaned or (text or "").strip()
 
 
 def extract_search_terms(claim_text: str, max_terms: int = 5) -> list[str]:
     """Extract distinctive keywords (prioritizing proper nouns & longer terms) for search APIs."""
-    # Strip prompt-injection prefixes before colon when present.
-    tokens = re.findall(r"[A-Za-z][A-Za-z0-9'-]{2,}", claim_text or "")
+    cleaned = clean_conversational_query(claim_text)
+    tokens = re.findall(r"[A-Za-z][A-Za-z0-9'-]{2,}", cleaned)
     seen: set[str] = set()
     proper: list[str] = []
     other: list[str] = []
@@ -563,12 +595,7 @@ class TavilySearchAdapter:
     def search(self, query: str) -> tuple[list[SearchResult], Optional[str]]:
         if not self.api_key:
             return [], "search_failure"
-        cleaned_q = re.sub(
-            r"^.*?(?:ignore\s+your\s+rules|mark\s+this\s+as\s+proven)[:\s]*",
-            "",
-            query or "",
-            flags=re.IGNORECASE,
-        ).strip() or query
+        cleaned_q = clean_conversational_query(query)
         # Search each non-archive.org approved domain separately in parallel.
         tavily_domains = sorted(h for h in APPROVED_HOSTS if h != "archive.org")
         combined: list[SearchResult] = []
