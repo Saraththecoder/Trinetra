@@ -66,6 +66,12 @@ export interface UIStrings {
   menuReplayIntro: string;
   menuGuideSignIn: string;
   menuGuideChecker: string;
+  voiceMicStart: string;
+  voiceMicStop: string;
+  voiceListening: string;
+  voiceListen: string;
+  voiceStop: string;
+  voiceTranscribing: string;
   exploreTitle: string;
   exploreDesc: string;
   sourcesTitle: string;
@@ -150,6 +156,12 @@ export const UI_STRINGS: Record<AppLanguage, UIStrings> = {
     menuReplayIntro: "Replay intro",
     menuGuideSignIn: "Guide sign in →",
     menuGuideChecker: "Guide script checker →",
+    voiceMicStart: "Speak your question",
+    voiceMicStop: "Stop recording",
+    voiceListening: "Listening… tap mic to stop",
+    voiceListen: "Listen",
+    voiceStop: "Stop",
+    voiceTranscribing: "Converting speech…",
     exploreTitle: "Explore Claims",
     exploreDesc: "Tap any heritage claim below to check it against approved sources.",
     sourcesTitle: "Trusted Sources",
@@ -232,6 +244,12 @@ export const UI_STRINGS: Record<AppLanguage, UIStrings> = {
     menuReplayIntro: "அறிமுகத்தை மீண்டும் பார்",
     menuGuideSignIn: "வழிகாட்டி உள்நுழைவு →",
     menuGuideChecker: "வழிகாட்டி சரிபார்ப்பான் →",
+    voiceMicStart: "பேசி கேளுங்கள்",
+    voiceMicStop: "பதிவை நிறுத்து",
+    voiceListening: "கேட்கிறது… நிறுத்த மைக் தட்டவும்",
+    voiceListen: "கேள்",
+    voiceStop: "நிறுத்து",
+    voiceTranscribing: "குரலை எழுத்தாக மாற்றுகிறது…",
     exploreTitle: "கூற்றுகளை அறிய",
     exploreDesc: "கீழே உள்ள எந்தக் கூற்றையும் தொட்டு ஆதாரங்களில் சரிபார்க்கவும்.",
     sourcesTitle: "நம்பகமான ஆதாரங்கள்",
@@ -314,6 +332,12 @@ export const UI_STRINGS: Record<AppLanguage, UIStrings> = {
     menuReplayIntro: "परिचय फिर देखें",
     menuGuideSignIn: "गाइड साइन इन →",
     menuGuideChecker: "गाइड स्क्रिप्ट चेकर →",
+    voiceMicStart: "बोलकर पूछें",
+    voiceMicStop: "रिकॉर्डिंग रोकें",
+    voiceListening: "सुन रहा हूँ… रोकने के लिए माइक दबाएँ",
+    voiceListen: "सुनें",
+    voiceStop: "रोकें",
+    voiceTranscribing: "आवाज़ को टेक्स्ट में बदल रहा है…",
     exploreTitle: "दावे देखें",
     exploreDesc: "नीचे किसी भी ऐतिहासिक दावे पर टैप करके स्वीकृत स्रोतों से जाँचें।",
     sourcesTitle: "विश्वसनीय स्रोत",
@@ -396,6 +420,12 @@ export const UI_STRINGS: Record<AppLanguage, UIStrings> = {
     menuReplayIntro: "పరిచయాన్ని మళ్లీ చూడండి",
     menuGuideSignIn: "గైడ్ సైన్ ఇన్ →",
     menuGuideChecker: "గైడ్ స్క్రిప్ట్ చెకర్ →",
+    voiceMicStart: "మాట్లాడి అడగండి",
+    voiceMicStop: "రికార్డింగ్ ఆపండి",
+    voiceListening: "వింటోంది… ఆపడానికి మైక్ తాకండి",
+    voiceListen: "వినండి",
+    voiceStop: "ఆపండి",
+    voiceTranscribing: "మాటను అక్షరాలుగా మారుస్తోంది…",
     exploreTitle: "విషయాలను చూడండి",
     exploreDesc: "ఆమోదించిన ఆధారాలతో సరిచూడటానికి క్రింది ఏ అంశాన్నైనా తాకండి.",
     sourcesTitle: "నమ్మకమైన ఆధారాలు",
@@ -478,6 +508,12 @@ export const UI_STRINGS: Record<AppLanguage, UIStrings> = {
     menuReplayIntro: "ಪರಿಚಯ ಮತ್ತೆ ನೋಡಿ",
     menuGuideSignIn: "ಗೈಡ್ ಸೈನ್ ಇನ್ →",
     menuGuideChecker: "ಗೈಡ್ ಸ್ಕ್ರಿಪ್ಟ್ ಚೆಕರ್ →",
+    voiceMicStart: "ಮಾತನಾಡಿ ಕೇಳಿ",
+    voiceMicStop: "ರೆಕಾರ್ಡಿಂಗ್ ನಿಲ್ಲಿಸಿ",
+    voiceListening: "ಆಲಿಸುತ್ತಿದೆ… ನಿಲ್ಲಿಸಲು ಮೈಕ್ ಒತ್ತಿ",
+    voiceListen: "ಆಲಿಸಿ",
+    voiceStop: "ನಿಲ್ಲಿಸಿ",
+    voiceTranscribing: "ಧ್ವನಿಯನ್ನು ಪಠ್ಯಕ್ಕೆ ಬದಲಾಯಿಸುತ್ತಿದೆ…",
     exploreTitle: "ಹೇಳಿಕೆಗಳನ್ನು ನೋಡಿ",
     exploreDesc: "ಅನುಮೋದಿತ ಮೂಲಗಳೊಂದಿಗೆ ಪರಿಶೀಲಿಸಲು ಕೆಳಗಿನ ಯಾವುದಾದರೂ ಹೇಳಿಕೆಯನ್ನು ಒತ್ತಿ.",
     sourcesTitle: "ನಂಬಿಕಸ್ಥ ಮೂಲಗಳು",

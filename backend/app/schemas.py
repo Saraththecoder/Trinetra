@@ -100,6 +100,24 @@ class PublicCheckRequest(BaseModel):
         return low if low in {"en", "ta", "hi", "te", "kn"} else "en"
 
 
+class PublicTTSRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=2500)
+    language: str = Field(default="en", max_length=8)
+
+    @field_validator("text")
+    @classmethod
+    def non_blank_tts_text(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("text must not be blank.")
+        return v
+
+    @field_validator("language")
+    @classmethod
+    def normalize_tts_language(cls, v: str) -> str:
+        low = (v or "en").strip().lower()
+        return low if low in {"en", "ta", "hi", "te", "kn"} else "en"
+
+
 class NearMeRequest(BaseModel):
     lat: float = Field(..., ge=-90.0, le=90.0)
     lon: float = Field(..., ge=-180.0, le=180.0)

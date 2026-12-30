@@ -56,7 +56,7 @@ export function LanguageScreen({ currentLanguage, onSelect }: LanguageScreenProp
         }}
       />
 
-      <div className="trinetra-enter relative z-10 w-full max-w-[440px]">
+      <div className="trinetra-enter relative z-10 w-full max-w-[460px] sm:max-w-[700px] lg:max-w-[820px]">
         {/* Brand header */}
         <div className="flex flex-col items-center text-center">
           <span className="flex h-12 w-16 items-center justify-center overflow-hidden">
@@ -75,8 +75,8 @@ export function LanguageScreen({ currentLanguage, onSelect }: LanguageScreenProp
           <div className="mt-3 h-[3px] w-12 rounded-full bg-[#cf9f3d]" aria-hidden="true" />
         </div>
 
-        {/* 5 large thumb-friendly language options */}
-        <div className="mt-6 space-y-2.5" role="list">
+        {/* 5 large thumb-friendly language options — responsive 1/2/3 col grid */}
+        <div className="mt-6 grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-3 lg:grid-cols-3" role="list">
           {APP_LANGUAGES.map((lang, idx) => {
             const active = selected === lang.code;
             return (

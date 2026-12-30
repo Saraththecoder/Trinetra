@@ -52,6 +52,7 @@ class Settings:
     llm_api_key: str
     gemini_api_key: str
     tavily_api_key: str
+    sarvam_api_key: str
     llm_base_url: str
     llm_timeout_seconds: float
 
@@ -105,6 +106,7 @@ def load_settings() -> Settings:
             else ""
         ),
         tavily_api_key=os.getenv("TAVILY_API_KEY", "").strip(),
+        sarvam_api_key=os.getenv("SARVAM_API_KEY", "").strip(),
         llm_base_url=os.getenv("LLM_BASE_URL", "").strip().rstrip("/"),
         llm_timeout_seconds=float(_parse_int(os.getenv("LLM_TIMEOUT_SECONDS"), 10)),
     )

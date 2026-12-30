@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import json
 import secrets
@@ -11,11 +12,12 @@ from collections import defaultdict, deque
 from dataclasses import replace
 from typing import Optional
 
+import httpx
 import jwt
-from fastapi import Depends, FastAPI, File, Query, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .auth import AuthUser, get_current_user, require_auditor
@@ -48,6 +50,7 @@ from .schemas import (
     CheckScriptRequest,
     NearMeRequest,
     PublicCheckRequest,
+    PublicTTSRequest,
     ReviewRecordRequest,
     ReviewSourceRequest,
     UpdateClaimRequest,
@@ -149,7 +152,7 @@ def create_app(settings: Optional[Settings] = None, repository=None) -> FastAPI:
 
         req_timeout = (
             max(cfg.request_timeout_seconds, 45.0)
-            if request.url.path == "/public/check"
+            if request.url.path in {"/public/check", "/public/stt", "/public/tts"}
             else cfg.request_timeout_seconds
         )
         try:
@@ -292,6 +295,92 @@ def create_app(settings: Optional[Settings] = None, repository=None) -> FastAPI:
             "suggested_site": match,
             "message": f"Confirm if you are visiting {match['name']}.",
         }
+
+    _SARVAM_LANG_MAP = {
+        "en": "en-IN",
+        "ta": "ta-IN",
+        "hi": "hi-IN",
+        "te": "te-IN",
+        "kn": "kn-IN",
+    }
+
+    @app.post("/public/stt")
+    async def public_stt(
+        file: UploadFile = File(...),
+        language: str = Form(default="en"),
+    ):
+        if not cfg.sarvam_api_key:
+            raise AppError(
+                503,
+                "VOICE_NOT_CONFIGURED",
+                "Voice input requires SARVAM_API_KEY on the server.",
+            )
+        audio_bytes = await file.read()
+        if not audio_bytes:
+            raise AppError(400, "EMPTY_AUDIO", "No audio data received.")
+        if len(audio_bytes) > 5 * 1024 * 1024:
+            raise AppError(413, "AUDIO_TOO_LARGE", "Audio clip must be under 5 MB (30s max).")
+        lang_code = _SARVAM_LANG_MAP.get((language or "en").strip().lower(), "en-IN")
+        form_data = {"model": "saaras:v4", "mode": "transcribe", "language_code": lang_code}
+        files = {
+            "file": (
+                file.filename or "recording.webm",
+                audio_bytes,
+                file.content_type or "audio/webm",
+            )
+        }
+        try:
+            async with httpx.AsyncClient(timeout=25.0) as client:
+                resp = await client.post(
+                    "https://api.sarvam.ai/speech-to-text",
+                    headers={"api-subscription-key": cfg.sarvam_api_key},
+                    files=files,
+                    data=form_data,
+                )
+        except Exception as exc:
+            raise AppError(502, "STT_FAILED", f"Speech service error: {exc}") from exc
+        if resp.status_code >= 400:
+            raise AppError(502, "STT_FAILED", f"Speech service returned HTTP {resp.status_code}.")
+        payload = resp.json()
+        return {
+            "transcript": str(payload.get("transcript") or "").strip(),
+            "language_code": str(payload.get("language_code") or lang_code),
+        }
+
+    @app.post("/public/tts")
+    async def public_tts(payload: PublicTTSRequest):
+        if not cfg.sarvam_api_key:
+            raise AppError(
+                503,
+                "VOICE_NOT_CONFIGURED",
+                "Voice playback requires SARVAM_API_KEY on the server.",
+            )
+        lang_code = _SARVAM_LANG_MAP.get(payload.language, "en-IN")
+        body = {
+            "text": payload.text.strip()[:2500],
+            "language_code": lang_code,
+            "model": "bulbul:v4-flash",
+            "pace": 0.95,
+        }
+        try:
+            async with httpx.AsyncClient(timeout=25.0) as client:
+                resp = await client.post(
+                    "https://api.sarvam.ai/text-to-speech",
+                    headers={
+                        "api-subscription-key": cfg.sarvam_api_key,
+                        "Content-Type": "application/json",
+                    },
+                    json=body,
+                )
+        except Exception as exc:
+            raise AppError(502, "TTS_FAILED", f"Voice synthesis error: {exc}") from exc
+        if resp.status_code >= 400:
+            raise AppError(502, "TTS_FAILED", f"Voice synthesis returned HTTP {resp.status_code}.")
+        audios = resp.json().get("audios") or []
+        if not audios:
+            raise AppError(502, "TTS_FAILED", "Voice synthesis returned empty audio.")
+        wav_bytes = base64.b64decode(audios[0])
+        return Response(content=wav_bytes, media_type="audio/wav")
 
     @app.get("/public/scripts/{share_token}")
     def get_shared_script(share_token: str, request: Request):

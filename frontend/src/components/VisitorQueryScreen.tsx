@@ -272,8 +272,15 @@ export function VisitorQueryScreen({
   const [nearStatus, setNearStatus] = useState<string | null>(null);
   const [nearCandidate, setNearCandidate] = useState<NearMeResponse["suggested_site"]>(null);
   const [confirmedSite, setConfirmedSite] = useState<NearMeResponse["suggested_site"]>(null);
+  const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const [speakingKey, setSpeakingKey] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<number | null>(null);
+  const audioElRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
     void fetch(`${API_BASE}/public/sources`)
@@ -311,6 +318,130 @@ export function VisitorQueryScreen({
       document.removeEventListener("keydown", onKey);
     };
   }, [menuOpen]);
+
+  // Clean up mic / audio playback on unmount.
+  useEffect(() => {
+    return () => {
+      if (recordTimerRef.current) window.clearTimeout(recordTimerRef.current);
+      if (recorderRef.current && recorderRef.current.state !== "inactive") {
+        recorderRef.current.stop();
+      }
+      if (audioElRef.current) {
+        audioElRef.current.pause();
+        audioElRef.current = null;
+      }
+    };
+  }, []);
+
+  async function toggleRecording() {
+    setError(null);
+    if (recording && recorderRef.current) {
+      recorderRef.current.stop();
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setError("Voice recording is not supported in this browser.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : MediaRecorder.isTypeSupported("audio/webm")
+          ? "audio/webm"
+          : "";
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      audioChunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = () => {
+        if (recordTimerRef.current) {
+          window.clearTimeout(recordTimerRef.current);
+          recordTimerRef.current = null;
+        }
+        stream.getTracks().forEach((t) => t.stop());
+        setRecording(false);
+        const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || "audio/webm" });
+        if (blob.size < 200) return;
+        setTranscribing(true);
+        const form = new FormData();
+        form.append("file", blob, "voice.webm");
+        form.append("language", language);
+        void fetch(`${API_BASE}/public/stt`, { method: "POST", body: form })
+          .then(async (resp) => {
+            if (!resp.ok) {
+              const body = await resp.json().catch(() => null);
+              setError(body?.error?.message ?? `Voice check failed (${resp.status}).`);
+              return;
+            }
+            const data = (await resp.json()) as { transcript?: string };
+            const spoken = (data.transcript ?? "").trim();
+            if (!spoken) {
+              setError("Could not hear a clear question. Please try again.");
+              return;
+            }
+            setQuery(spoken);
+            void runCheck(spoken);
+          })
+          .catch(() => setError("Could not reach voice service."))
+          .finally(() => setTranscribing(false));
+      };
+      recorderRef.current = recorder;
+      recorder.start();
+      setRecording(true);
+      recordTimerRef.current = window.setTimeout(() => {
+        if (recorder.state !== "inactive") recorder.stop();
+      }, 25000);
+    } catch {
+      setError("Microphone permission was declined or unavailable.");
+      setRecording(false);
+    }
+  }
+
+  async function toggleSpeak(key: string, textToSpeak: string) {
+    setError(null);
+    if (audioElRef.current) {
+      audioElRef.current.pause();
+      audioElRef.current = null;
+    }
+    if (speakingKey === key) {
+      setSpeakingKey(null);
+      return;
+    }
+    setSpeakingKey(key);
+    try {
+      const resp = await fetch(`${API_BASE}/public/tts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: textToSpeak.slice(0, 1200), language }),
+      });
+      if (!resp.ok) {
+        const body = await resp.json().catch(() => null);
+        setError(body?.error?.message ?? `Voice playback failed (${resp.status}).`);
+        setSpeakingKey(null);
+        return;
+      }
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      audioElRef.current = audio;
+      audio.onended = () => {
+        URL.revokeObjectURL(url);
+        audioElRef.current = null;
+        setSpeakingKey(null);
+      };
+      audio.onerror = () => {
+        URL.revokeObjectURL(url);
+        audioElRef.current = null;
+        setSpeakingKey(null);
+      };
+      await audio.play();
+    } catch {
+      setError("Could not play voice response.");
+      setSpeakingKey(null);
+    }
+  }
 
   async function runCheck(text: string) {
     const trimmed = text.trim();
@@ -453,7 +584,7 @@ export function VisitorQueryScreen({
           }}
         />
 
-        <div className="relative z-20 mx-auto max-w-[540px] px-4 pb-14 pt-4 sm:max-w-[600px] sm:px-6 sm:pt-5">
+        <div className="relative z-20 mx-auto max-w-[540px] px-4 pb-14 pt-4 sm:max-w-[700px] sm:px-6 sm:pt-5 lg:max-w-[1140px] lg:pb-16 lg:pt-6">
           {/* Top 3-column bar — vertically centered baseline */}
           <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
             {/* Left hamburger button */}
@@ -499,20 +630,20 @@ export function VisitorQueryScreen({
 
           {/* Centered Hero Display Headline */}
           <div className="trinetra-enter mt-5 text-center sm:mt-6">
-            <h1 className="font-display text-[36px] font-semibold leading-[1.08] tracking-[-0.02em] text-[#112d23] sm:text-[42px]">
+            <h1 className="font-display text-[36px] font-semibold leading-[1.08] tracking-[-0.02em] text-[#112d23] sm:text-[44px] lg:text-[52px]">
               {s.heroTitle}
             </h1>
-            <p className="mx-auto mt-2.5 max-w-[340px] text-[14px] leading-snug text-[#2f2b22] sm:max-w-[390px] sm:text-[15px]">
+            <p className="mx-auto mt-2.5 max-w-[340px] text-[14px] leading-snug text-[#2f2b22] sm:max-w-[460px] sm:text-[15.5px]">
               {s.heroSubtitle}
             </p>
           </div>
         </div>
       </header>
 
-      <main className="relative z-10 mx-auto max-w-[540px] space-y-4 px-4 sm:max-w-[600px] sm:px-6">
-        {/* Search pill overlapping bottom edge of hero — cleanly centered vertically */}
+      <main className="relative z-10 mx-auto max-w-[540px] space-y-4 px-4 sm:max-w-[700px] sm:px-6 lg:max-w-[1140px] lg:space-y-6">
+        {/* Search pill overlapping bottom edge of hero — centered on desktop */}
         {tab === "home" && (
-          <section className="-mt-8 trinetra-enter" style={{ animationDelay: "50ms" }}>
+          <section className="trinetra-enter mx-auto -mt-8 max-w-[760px]" style={{ animationDelay: "50ms" }}>
             <form onSubmit={handleSubmit}>
               <div className="trinetra-search-shell flex min-h-[58px] items-center gap-2 rounded-[28px] border border-[#e2d6bc] bg-[#fdfaf3] py-2 pl-3.5 pr-2 shadow-[0_12px_30px_-14px_rgba(42,32,16,0.28)] sm:gap-3 sm:pl-4">
                 <span className="flex h-8 w-7 shrink-0 items-center justify-center sm:h-9 sm:w-8">
@@ -550,10 +681,34 @@ export function VisitorQueryScreen({
                   />
                 </div>
                 <button
+                  type="button"
+                  disabled={busy || transcribing}
+                  onClick={() => void toggleRecording()}
+                  aria-label={recording ? s.voiceMicStop : s.voiceMicStart}
+                  title={recording ? s.voiceMicStop : s.voiceMicStart}
+                  className={`trinetra-pill-btn flex h-10 w-10 shrink-0 items-center justify-center self-center rounded-full border shadow-sm focus:outline-none focus:ring-2 focus:ring-[#c69a3f]/50 disabled:opacity-55 sm:h-11 sm:w-11 ${
+                    recording
+                      ? "animate-pulse border-rose-400 bg-rose-600 text-white"
+                      : "border-[#dfd2b6] bg-[#f6efe2] text-[#133227] hover:bg-[#efe3c8]"
+                  }`}
+                >
+                  {transcribing ? (
+                    <svg className="h-4.5 w-4.5 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
+                      <path className="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z" />
+                    </svg>
+                  ) : (
+                    <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z" />
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M19 10v2a7 7 0 01-14 0v-2M12 19v4m-4 0h8" />
+                    </svg>
+                  )}
+                </button>
+                <button
                   type="submit"
-                  disabled={busy}
+                  disabled={busy || recording || transcribing}
                   aria-label={s.verifyAria}
-                  className="trinetra-pill-btn trinetra-send-btn flex h-11 w-11 shrink-0 items-center justify-center self-center rounded-full bg-[#133227] text-white shadow-sm hover:bg-[#1b4436] focus:outline-none focus:ring-2 focus:ring-[#133227]/40 disabled:opacity-65"
+                  className="trinetra-pill-btn trinetra-send-btn flex h-10 w-10 shrink-0 items-center justify-center self-center rounded-full bg-[#133227] text-white shadow-sm hover:bg-[#1b4436] focus:outline-none focus:ring-2 focus:ring-[#133227]/40 disabled:opacity-65 sm:h-11 sm:w-11"
                 >
                   {busy ? (
                     <svg className="h-5 w-5 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -568,6 +723,12 @@ export function VisitorQueryScreen({
                 </button>
               </div>
             </form>
+
+            {(recording || transcribing) && (
+              <p aria-live="polite" className="trinetra-enter mt-2 text-center text-xs font-semibold text-[#6d1f18]">
+                {recording ? s.voiceListening : s.voiceTranscribing}
+              </p>
+            )}
 
             {error && (
               <p role="alert" className="trinetra-enter mt-2.5 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2 text-xs font-medium text-rose-900">
@@ -634,7 +795,7 @@ export function VisitorQueryScreen({
             <p className="mt-1.5 text-sm text-[#4e473b]">
               {s.sourcesDesc}
             </p>
-            <div className="mt-4 space-y-2.5">
+            <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
               {orderedSources.map((src, idx) => {
                 const meta = FEATURED_SHORT_LABELS[src.host] ?? { short: src.source_name, sub: src.host, icon: "book" as const };
                 return (
@@ -677,7 +838,7 @@ export function VisitorQueryScreen({
             <p className="mt-1.5 text-sm text-[#4e473b]">
               {s.exploreDesc}
             </p>
-            <div className="mt-4 space-y-2">
+            <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
               {[
                 "The Brihadisvara temple at Thanjavur was built by King Rajaraja between 1003 and 1010.",
                 "The Brihadisvara temple at Thanjavur was completed in 1003.",
@@ -708,7 +869,9 @@ export function VisitorQueryScreen({
         )}
 
         {tab === "home" && (
-          <>
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start lg:gap-6">
+            {(busy || (!busy && result)) && (
+              <div className="space-y-4 lg:col-span-7">
             {/* Research Result — hidden until checking or resolved */}
             {busy && (
               <section
@@ -744,6 +907,18 @@ export function VisitorQueryScreen({
                     const v = verdictMeta(claim, s);
                     const cKey = `${sent.sentence_index}-${claim.claim_index}`;
                     const isOpen = Boolean(openCitations[cKey]);
+                    const isSpeaking = speakingKey === cKey;
+                    const speakText = [
+                      v.title,
+                      claim.translated_summary ||
+                        (claim.label === "unverified"
+                          ? s.noEvidenceDesc
+                          : claim.citation
+                            ? `${claim.citation.source_name}: ${claim.citation.excerpt}`
+                            : ""),
+                    ]
+                      .filter(Boolean)
+                      .join(". ");
                     const arch = domainStatus(claim, "archives_history");
                     const insc = domainStatus(claim, "inscriptions_archaeology");
                     const myth = domainStatus(claim, "mythology_oral_tradition");
@@ -770,9 +945,26 @@ export function VisitorQueryScreen({
                                 </svg>
                                 <span>{s.researchResult}</span>
                               </span>
-                              <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold ${v.pillClasses}`}>
-                                {v.pillText}
-                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold ${v.pillClasses}`}>
+                                  {v.pillText}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => void toggleSpeak(cKey, speakText)}
+                                  aria-label={isSpeaking ? s.voiceStop : s.voiceListen}
+                                  className={`trinetra-pill-btn inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold ${
+                                    isSpeaking
+                                      ? "border-[#133227] bg-[#133227] text-white"
+                                      : "border-[#dfd2b6] bg-[#faf5ea] text-[#133227] hover:bg-[#efe3c8]"
+                                  }`}
+                                >
+                                  <svg className="h-3 w-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2} aria-hidden="true">
+                                    <path strokeLinecap="round" strokeLinejoin="round" d={isSpeaking ? "M6 6h12v12H6z" : "M11 5L6 9H2v6h4l5 4V5zm4.54 3.46a5 5 0 010 7.07"} />
+                                  </svg>
+                                  <span>{isSpeaking ? s.voiceStop : s.voiceListen}</span>
+                                </button>
+                              </div>
                             </div>
 
                             <h2 className="font-display mt-2.5 text-[25px] font-semibold leading-tight text-[#17231d] sm:text-[29px]">
@@ -920,10 +1112,16 @@ export function VisitorQueryScreen({
                 )}
               </section>
             )}
+              </div>
+            )}
 
+            {/* Right sidebar on laptop (full 7 sources + follow-ups + Near me when idle) */}
+            <div className={`space-y-4 ${busy || (!busy && result) ? "lg:col-span-5" : "lg:col-span-12 lg:grid lg:grid-cols-12 lg:items-start lg:gap-6 lg:space-y-0"}`}>
             {/* Follow-up Questions (soft sage-parchment card matching mockup) */}
             <section
-              className="trinetra-enter rounded-3xl border border-[#dfd8c3] bg-[#ece8da] p-4 shadow-[0_6px_18px_-14px_rgba(42,32,16,0.25)] sm:p-5"
+              className={`trinetra-enter rounded-3xl border border-[#dfd8c3] bg-[#ece8da] p-4 shadow-[0_6px_18px_-14px_rgba(42,32,16,0.25)] sm:p-5 ${
+                busy || (!busy && result) ? "" : "lg:col-span-5"
+              }`}
               style={{ animationDelay: "160ms" }}
             >
               <h2 className="font-display flex items-center gap-2 text-[19px] font-semibold text-[#13241d]">
@@ -952,9 +1150,11 @@ export function VisitorQueryScreen({
               </div>
             </section>
 
-            {/* Trusted Sources (4 uniform tiles + centered carousel arrow) */}
+            {/* Trusted Sources (4-tile carousel on mobile, all 7 visible on idle laptop) */}
             <section
-              className="trinetra-card trinetra-enter rounded-3xl p-4 sm:p-5"
+              className={`trinetra-card trinetra-enter rounded-3xl p-4 sm:p-5 ${
+                busy || (!busy && result) ? "" : "lg:col-span-7"
+              }`}
               style={{ animationDelay: "200ms" }}
             >
               <div className="flex items-center justify-between gap-2">
@@ -965,14 +1165,14 @@ export function VisitorQueryScreen({
                   <span>{s.trustedSourcesTitle}</span>
                 </h2>
                 <span className="text-[10.5px] font-semibold text-[#6b6250]">
-                  {sourcePage + 1}/{totalSourcePages} · {s.approvedCount}
+                  <span className="lg:hidden">{sourcePage + 1}/{totalSourcePages} · </span>{s.approvedCount}
                 </span>
               </div>
 
               <div className="mt-3 flex items-center gap-2.5">
                 <div
                   key={sourcePage}
-                  className="trinetra-slide grid flex-1 grid-cols-2 items-stretch gap-2 sm:grid-cols-4"
+                  className="trinetra-slide grid flex-1 grid-cols-2 items-stretch gap-2 sm:grid-cols-4 lg:hidden"
                 >
                   {pagedSources.map((src) => {
                     const meta = FEATURED_SHORT_LABELS[src.host] ?? { short: src.source_name, sub: src.host, icon: "book" as const };
@@ -995,11 +1195,33 @@ export function VisitorQueryScreen({
                     );
                   })}
                 </div>
+                <div className={`hidden flex-1 items-stretch gap-2.5 lg:grid ${busy || (!busy && result) ? "lg:grid-cols-2" : "lg:grid-cols-4"}`}>
+                  {orderedSources.map((src) => {
+                    const meta = FEATURED_SHORT_LABELS[src.host] ?? { short: src.source_name, sub: src.host, icon: "book" as const };
+                    return (
+                      <a
+                        key={src.host}
+                        href={`https://${src.host}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="trinetra-row flex min-h-[104px] flex-col items-center justify-center rounded-xl border border-[#e6dcc6] bg-[#faf5ea] px-2 py-3 text-center"
+                      >
+                        <SourceEmblem icon={meta.icon} />
+                        <span className="mt-2 text-[11.5px] font-bold leading-tight text-[#1c2620]">
+                          {meta.short}
+                        </span>
+                        <span className="mt-0.5 text-[10px] leading-tight text-[#6b6250]">
+                          {meta.sub}
+                        </span>
+                      </a>
+                    );
+                  })}
+                </div>
                 <button
                   type="button"
                   aria-label="Show next trusted sources"
                   onClick={() => setSourcePage((p) => (p + 1) % totalSourcePages)}
-                  className="trinetra-pill-btn flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#dfd3b8] bg-[#faf5ea] text-[#3a3327] hover:bg-[#f0e5ce]"
+                  className="trinetra-pill-btn flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#dfd3b8] bg-[#faf5ea] text-[#3a3327] hover:bg-[#f0e5ce] lg:hidden"
                 >
                   <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
@@ -1010,7 +1232,9 @@ export function VisitorQueryScreen({
 
             {/* Near me (Optional) golden bar — centered alignment */}
             <section
-              className="trinetra-enter rounded-2xl border border-[#dfc38b] bg-[#f1dcaf] p-4 shadow-sm"
+              className={`trinetra-enter rounded-2xl border border-[#dfc38b] bg-[#f1dcaf] p-4 shadow-sm ${
+                busy || (!busy && result) ? "" : "lg:col-span-12"
+              }`}
               style={{ animationDelay: "240ms" }}
             >
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1085,7 +1309,8 @@ export function VisitorQueryScreen({
                 </div>
               )}
             </section>
-          </>
+            </div>
+          </div>
         )}
       </main>
 

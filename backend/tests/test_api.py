@@ -287,6 +287,7 @@ def _make_settings(**overrides) -> Settings:
         llm_api_key="",
         gemini_api_key="",
         tavily_api_key="",
+        sarvam_api_key="",
         llm_base_url="",
         llm_timeout_seconds=5.0,
     )

@@ -762,3 +762,24 @@ def test_multilingual_claim_translates_for_check_preserves_original_excerpt():
     out_err = verify_input(ta_claim, search_adapter=search, llm_adapter=llm_err, language="ta")
     assert out_err["sentences"][0]["claims"][0]["display_label"] == "Could not check right now"
     assert out_err["sentences"][0]["claims"][0]["reason"] == "quota_error"
+
+
+def test_public_voice_endpoints_return_503_when_sarvam_key_unset():
+    from dataclasses import replace
+    from fastapi.testclient import TestClient
+    from app.config import load_settings
+    from app.main import create_app
+
+    cfg = replace(load_settings(), sarvam_api_key="", local_demo_mode=True, app_env="development")
+    client = TestClient(create_app(cfg))
+    r_tts = client.post("/public/tts", json={"text": "Hampi", "language": "en"})
+    assert r_tts.status_code == 503
+    assert r_tts.json()["error"]["code"] == "VOICE_NOT_CONFIGURED"
+
+    r_stt = client.post(
+        "/public/stt",
+        files={"file": ("a.webm", b"fake-audio-bytes", "audio/webm")},
+        data={"language": "ta"},
+    )
+    assert r_stt.status_code == 503
+    assert r_stt.json()["error"]["code"] == "VOICE_NOT_CONFIGURED"
