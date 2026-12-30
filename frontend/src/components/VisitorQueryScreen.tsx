@@ -47,6 +47,7 @@ interface PublicClaim {
     sha256: string;
     is_saved_source?: boolean;
     saved_at?: string | null;
+    is_secondary_reference?: boolean;
   } | null;
   mismatches: { kind: string; claim_value: string; record_values: string[] }[];
   rewrite_text: string;
@@ -296,8 +297,15 @@ function verdictMeta(
       return {
         title: s.verdictConflicts,
         tone: "rose",
-        pillText: s.labelConflicts,
+        pillText: claim.citation?.is_secondary_reference ? `${s.labelConflicts} (${claim.citation.source_name})` : s.labelConflicts,
         pillClasses: "bg-[#f9e7e4] text-[#6d1f18] border-[#deb1aa]",
+      };
+    case "secondary_reference" as VerdictLabel:
+      return {
+        title: s.verdictSecondary,
+        tone: "stone",
+        pillText: claim.citation?.source_name === "Wikidata" ? "From Wikidata" : s.labelSecondary,
+        pillClasses: "bg-[#e3eff2] text-[#17424d] border-[#9ec2cb]",
       };
     default:
       return {
@@ -1163,6 +1171,11 @@ export function VisitorQueryScreen({
                               <div className="trinetra-collapse" data-open={isOpen ? "true" : "false"}>
                                 <div>
                                   <dl className="mt-3 grid gap-2 rounded-xl border border-[#e5dac2] bg-[#f8f2e4] p-3 text-[11px] sm:grid-cols-2">
+                                    {claim.citation.is_secondary_reference && (
+                                      <div className="rounded-lg border border-[#9ec2cb] bg-[#e3eff2] px-2.5 py-1 font-semibold text-[#17424d] sm:col-span-2">
+                                        {s.secondaryNotice}
+                                      </div>
+                                    )}
                                     {claim.citation.is_saved_source && (
                                       <div className="rounded-lg border border-[#dfc17b] bg-[#f8e9c1] px-2.5 py-1 font-semibold text-[#4c3709] sm:col-span-2">
                                         {s.savedSource} ({claim.citation.saved_at ?? "—"}) — {s.savedSourceNote}

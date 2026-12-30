@@ -850,3 +850,114 @@ def test_wikipedia_wikidata_discovery_only_cites_approved_sources():
     assert res[0].source_url == "https://whc.unesco.org/en/list/250/"
     assert "wikipedia" not in res[0].source_url.lower()
     assert "wikidata" not in res[0].source_url.lower()
+
+
+def test_tier2_wikipedia_fallback_never_marks_has_proof():
+    from app.pipeline import WikipediaFallbackAdapter
+
+    excerpt = "Amaravati is the capital city of the Indian state of Andhra Pradesh."
+    sec_search = _FakeSearch(
+        [
+            SearchResult(
+                source_name="Wikipedia",
+                source_url="https://en.wikipedia.org/wiki/Amaravati",
+                item_ref="Amaravati",
+                title="Amaravati",
+                text=excerpt,
+                domain="secondary_reference",
+                is_identifiable_source=True,
+            )
+        ]
+    )
+    llm_doc = _FakeLLM(Judgment(label="documented", quoted_excerpt=excerpt, passage_index=1))
+
+    # 1. Tier 1 empty -> Tier 2 returns secondary_reference ("From Wikipedia"), NOT "Has proof".
+    out = verify_input(
+        "Amaravati is the capital of Andhra Pradesh.",
+        search_adapter=_FakeSearch([]),
+        secondary_search_adapter=sec_search,
+        llm_adapter=llm_doc,
+    )
+    c = out["sentences"][0]["claims"][0]
+    assert c["label"] == "secondary_reference"
+    assert c["display_label"] == "From Wikipedia"
+    assert c["citation"]["is_secondary_reference"] is True
+    assert c["citation"]["excerpt"] == excerpt
+    assert c["citation"]["sha256"] == hashlib.sha256(excerpt.encode("utf-8")).hexdigest()
+
+    # 2. Tier 1 match SKIPS Tier 2 completely.
+    sec_unused = _FakeSearch([])
+    t1 = _FakeSearch(
+        [
+            SearchResult(
+                source_name="UNESCO World Heritage Centre",
+                source_url="https://whc.unesco.org/document/217892",
+                item_ref="document/217892",
+                title="Hampi",
+                text="Hampi was the capital of the Vijayanagara Empire.",
+                domain="inscriptions_archaeology",
+            )
+        ]
+    )
+    out_t1 = verify_input(
+        "Hampi was the capital of the Vijayanagara Empire.",
+        search_adapter=t1,
+        secondary_search_adapter=sec_unused,
+        llm_adapter=_FakeLLM(Judgment(label="documented", quoted_excerpt="Hampi was the capital of the Vijayanagara Empire.", passage_index=1)),
+    )
+    assert sec_unused.calls == 0
+    assert out_t1["sentences"][0]["claims"][0]["display_label"] == "Has proof"
+
+    # 3. God/miracle claim on Wikipedia stays People's story (never factual).
+    miracle = "Lord Shiva appeared as a column of fire at Arunachala."
+    sec_miracle = _FakeSearch(
+        [
+            SearchResult(
+                source_name="Wikipedia",
+                source_url="https://en.wikipedia.org/wiki/Arunachala",
+                item_ref="Arunachala",
+                title="Arunachala",
+                text=miracle,
+                domain="secondary_reference",
+            )
+        ]
+    )
+    out_m = verify_input(
+        miracle,
+        search_adapter=_FakeSearch([]),
+        secondary_search_adapter=sec_miracle,
+        llm_adapter=_FakeLLM(Judgment(label="documented", quoted_excerpt=miracle, passage_index=1)),
+    )
+    assert out_m["sentences"][0]["claims"][0]["display_label"] == "People's story"
+
+    # 4. Out-of-scope query skips Tier 2 completely.
+    sec_oos = _FakeSearch([])
+    out_oos = verify_input(
+        "Keeping luggage in locker at Tirumala costs money.",
+        search_adapter=_FakeSearch([]),
+        secondary_search_adapter=sec_oos,
+    )
+    assert sec_oos.calls == 0
+    assert out_oos["sentences"][0]["claims"][0]["reason"] == "out_of_scope"
+
+    # 5. Adapter parses official Wikipedia + Wikidata JSON cleanly.
+    def handler(req: httpx.Request) -> httpx.Response:
+        u = str(req.url)
+        if "en.wikipedia.org" in u and "list=search" in u:
+            return httpx.Response(200, json={"query": {"search": [{"title": "Amaravati"}]}})
+        if "en.wikipedia.org" in u and "prop=extracts" in u:
+            return httpx.Response(
+                200,
+                json={"query": {"pages": {"1": {"title": "Amaravati", "extract": excerpt}}}},
+            )
+        if "wikidata.org" in u:
+            return httpx.Response(
+                200,
+                json={"search": [{"id": "Q19843400", "label": "Amaravati", "description": "capital of Andhra Pradesh, India"}]},
+            )
+        return httpx.Response(404)
+
+    live_a = WikipediaFallbackAdapter(transport=httpx.MockTransport(handler))
+    res, err = live_a.search("Amaravati capital Andhra Pradesh")
+    assert err is None and len(res) == 2
+    assert {r.source_name for r in res} == {"Wikipedia", "Wikidata"}

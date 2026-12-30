@@ -43,6 +43,7 @@ from .pipeline import (
     TTLCache,
     TavilySearchAdapter,
     WikipediaDiscoveryAdapter,
+    WikipediaFallbackAdapter,
     verify_input,
 )
 from .pipeline.extras import find_nearby_site, suggest_follow_up_questions
@@ -117,6 +118,9 @@ def create_app(settings: Optional[Settings] = None, repository=None) -> FastAPI:
         ROOT_DIR / "data" / "saved_sources.json"
     )
     app.state.saved_results_path = ROOT_DIR / "data" / "saved_results.json"
+    app.state.secondary_search_adapter = WikipediaFallbackAdapter(
+        limit=2, timeout_seconds=min(cfg.request_timeout_seconds, 6.0)
+    )
     app.state.search_adapter = CompositeSearchAdapter(search_adapters)
     app.state.llm_adapter = (
         OpenAICompatLLMAdapter(
@@ -275,6 +279,7 @@ def create_app(settings: Optional[Settings] = None, repository=None) -> FastAPI:
             search_adapter=request.app.state.search_adapter,
             saved_search_adapter=request.app.state.saved_search_adapter,
             saved_results_path=request.app.state.saved_results_path,
+            secondary_search_adapter=request.app.state.secondary_search_adapter,
             llm_adapter=request.app.state.llm_adapter,
             cache=request.app.state.pipeline_cache,
             language=payload.language,

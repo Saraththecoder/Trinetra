@@ -302,15 +302,22 @@ def _make_verdict(
     src: SearchResult,
     quoted: str,
     mismatches: list[dict[str, Any]],
+    *,
+    is_secondary_reference: bool = False,
 ) -> VerifiedClaim:
     now = datetime.now(timezone.utc).isoformat()
+    display = (
+        f"From {src.source_name}"
+        if label == "secondary_reference"
+        else SIMPLE_LABELS.get(label, SIMPLE_LABELS["unverified"])
+    )
     return VerifiedClaim(
         sentence_index=s_idx,
         claim_index=c_idx,
         claim_text=claim_text,
         label=label,
-        display_label=SIMPLE_LABELS[label],
-        reason="ok",
+        display_label=display,
+        reason="secondary_reference" if is_secondary_reference else "ok",
         detected_domain=src.domain,
         out_of_scope=False,
         citation={
@@ -323,9 +330,15 @@ def _make_verdict(
             "sha256": _sha256(quoted),
             "is_saved_source": src.is_saved_source,
             "saved_at": src.saved_at,
+            "is_secondary_reference": is_secondary_reference,
         },
         mismatches=mismatches if label == "conflicts_with_record" else [],
-        rewrite_text=_simple_rewrite(label, claim_text, src.source_name, src.item_ref),
+        rewrite_text=_simple_rewrite(
+            "unverified" if label == "secondary_reference" else label,
+            claim_text,
+            src.source_name,
+            src.item_ref,
+        ),
         review_notice=REVIEW_NOTICE,
     )
 
@@ -337,6 +350,8 @@ def _evaluate_candidates(
     domain: str,
     candidates: list[tuple[SearchResult, str]],
     llm_adapter: Optional[LLMAdapter],
+    *,
+    secondary_mode: bool = False,
 ) -> VerifiedClaim:
     claim_is_belief = is_belief_or_supernatural_claim(claim_text)
 
@@ -349,12 +364,16 @@ def _evaluate_candidates(
             if not quote_exists_in_excerpt(claim_text, src.text):
                 continue
             quoted = claim_text.strip()
-            label = (
-                "local_tradition"
-                if (src.is_folklore or claim_is_belief or is_oral_tradition_passage(quoted))
-                else "documented"
+            if claim_is_belief or is_oral_tradition_passage(quoted) or src.is_folklore:
+                label = "local_tradition"
+            elif secondary_mode:
+                label = "secondary_reference"
+            else:
+                label = "documented"
+            return _make_verdict(
+                s_idx, c_idx, claim_text, label, src, quoted, [],
+                is_secondary_reference=secondary_mode,
             )
-            return _make_verdict(s_idx, c_idx, claim_text, label, src, quoted, [])
         return _unverified(s_idx, c_idx, claim_text, domain, "no_evidence")
 
     # ONE Gemini call for up to 5 English passages.
@@ -390,13 +409,19 @@ def _evaluate_candidates(
     # Code check (c): god/miracle/supernatural claims & oral-tradition passages are NEVER Has proof.
     elif label == "documented" and (claim_is_belief or is_oral_tradition_passage(quoted)):
         label = "local_tradition"
+    # Tier 2 safeguard: Wikipedia/Wikidata can NEVER produce green 'Has proof'.
+    elif secondary_mode and label == "documented":
+        label = "secondary_reference"
 
-    # Code check (b): years and numbers must match for Has proof (no word-for-word name check).
+    # Code check (b): years and numbers must match for factual verdicts (no word-for-word name check).
     mismatches = _check_dates_and_numbers(claim_text, quoted)
-    if label == "documented" and mismatches:
+    if label in {"documented", "secondary_reference"} and mismatches:
         return _unverified(s_idx, c_idx, claim_text, domain, "mismatch", mismatches=mismatches)
 
-    return _make_verdict(s_idx, c_idx, claim_text, label, src, quoted, mismatches)
+    return _make_verdict(
+        s_idx, c_idx, claim_text, label, src, quoted, mismatches,
+        is_secondary_reference=secondary_mode,
+    )
 
 
 def verify_single_claim(
@@ -407,6 +432,7 @@ def verify_single_claim(
     search_adapter: SearchAdapter,
     saved_search_adapter: Optional[SearchAdapter] = None,
     saved_results_path: Optional[Path] = None,
+    secondary_search_adapter: Optional[SearchAdapter] = None,
     llm_adapter: Optional[LLMAdapter] = None,
     cache: Optional[TTLCache] = None,
 ) -> VerifiedClaim:
@@ -479,6 +505,23 @@ def verify_single_claim(
     approved = _filter_approved(raw_results)
     candidates = _select_top_english_passages(claim_text, approved, limit=5)
     verdict = _evaluate_candidates(s_idx, c_idx, claim_text, route.domain, candidates, llm_adapter)
+
+    # Tier 2 fallback: check Wikipedia/Wikidata ONLY when Tier 1 returned no_evidence.
+    if (
+        verdict.label == "unverified"
+        and verdict.reason == "no_evidence"
+        and secondary_search_adapter is not None
+    ):
+        sec_raw, sec_err = secondary_search_adapter.search(claim_text)
+        if not sec_err and sec_raw:
+            sec_cands = _select_top_english_passages(claim_text, sec_raw, limit=5)
+            if sec_cands:
+                sec_verdict = _evaluate_candidates(
+                    s_idx, c_idx, claim_text, route.domain, sec_cands, llm_adapter, secondary_mode=True
+                )
+                if sec_verdict.label != "unverified" or sec_verdict.reason in ERROR_REASONS:
+                    verdict = sec_verdict
+
     if cache is not None and verdict.label != "unverified":
         cache.set(cache_key, verdict)
     return verdict
@@ -490,6 +533,7 @@ def verify_input(
     search_adapter: SearchAdapter,
     saved_search_adapter: Optional[SearchAdapter] = None,
     saved_results_path: Optional[Path] = None,
+    secondary_search_adapter: Optional[SearchAdapter] = None,
     llm_adapter: Optional[LLMAdapter] = None,
     cache: Optional[TTLCache] = None,
     language: str = "en",
@@ -557,6 +601,7 @@ def verify_input(
                 search_adapter=search_adapter,
                 saved_search_adapter=saved_search_adapter,
                 saved_results_path=saved_results_path,
+                secondary_search_adapter=secondary_search_adapter,
                 llm_adapter=llm_adapter,
                 cache=cache,
             )
@@ -564,7 +609,7 @@ def verify_input(
             if (
                 target_lang != "en"
                 and verdict.citation
-                and verdict.label in {"documented", "local_tradition", "conflicts_with_record"}
+                and verdict.label in {"documented", "local_tradition", "conflicts_with_record", "secondary_reference"}
                 and llm_adapter is not None
                 and hasattr(llm_adapter, "translate_text")
             ):
@@ -606,7 +651,7 @@ def verify_input(
             summary_display = (
                 ERROR_DISPLAY_LABEL
                 if summary_code == "unverified" and has_error
-                else SIMPLE_LABELS[summary_code]
+                else claims_out[0].display_label
             )
         else:
             summary_code = "mixed"

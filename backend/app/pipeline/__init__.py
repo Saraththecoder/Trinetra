@@ -14,6 +14,7 @@ from .adapters import (
     TTLCache,
     TavilySearchAdapter,
     WikipediaDiscoveryAdapter,
+    WikipediaFallbackAdapter,
 )
 from .verify import is_oral_tradition_passage, verify_input, verify_single_claim
 
@@ -31,6 +32,7 @@ __all__ = [
     "TTLCache",
     "TavilySearchAdapter",
     "WikipediaDiscoveryAdapter",
+    "WikipediaFallbackAdapter",
     "is_oral_tradition_passage",
     "verify_input",
     "verify_single_claim",

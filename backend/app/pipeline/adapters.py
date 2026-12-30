@@ -357,7 +357,7 @@ class ArchiveOrgSearchAdapter:
             timeout=self.timeout_seconds,
             transport=self.transport,
             follow_redirects=True,
-            headers={"User-Agent": "TrinetraBot/0.1 (heritage citation checker)"},
+            headers={"User-Agent": "Trinetra/0.1 (https://github.com/Saraththecoder/Trinetra)"},
         ) as client:
             # Strict AND search only — never fall back to OR on single common words.
             docs, err = self._run_query(client, and_q)
@@ -521,7 +521,7 @@ class TavilySearchAdapter:
         with httpx.Client(
             timeout=self.timeout_seconds,
             transport=self.transport,
-            headers={"User-Agent": "TrinetraBot/0.1 (heritage citation checker)"},
+            headers={"User-Agent": "Trinetra/0.1 (https://github.com/Saraththecoder/Trinetra)"},
         ) as client:
             resp, err = retry_on_429(
                 lambda: client.post(self.SEARCH_URL, json=payload),
@@ -798,7 +798,7 @@ class WikipediaDiscoveryAdapter:
             timeout=self.timeout_seconds,
             transport=self.transport,
             follow_redirects=True,
-            headers={"User-Agent": "TrinetraBot/0.1 (heritage citation checker)"},
+            headers={"User-Agent": "Trinetra/0.1 (https://github.com/Saraththecoder/Trinetra)"},
         ) as client:
             urls = self._discover_approved_urls(client, query)
             if not urls:
@@ -835,6 +835,130 @@ class WikipediaDiscoveryAdapter:
                 except Exception:
                     pass
         return results, None
+
+
+class WikipediaFallbackAdapter:
+    """Tier 2 fallback ONLY (runs when all 7 approved sources return no_evidence).
+
+    NEVER produces 'Has proof' — verify.py clamps factual Wikipedia/Wikidata hits
+    to 'secondary_reference' with an explicit non-primary notice.
+    """
+
+    WIKI_API = "https://en.wikipedia.org/w/api.php"
+    WIKIDATA_API = "https://www.wikidata.org/w/api.php"
+
+    def __init__(
+        self,
+        *,
+        limit: int = 2,
+        timeout_seconds: float = 6.0,
+        transport: Optional[httpx.BaseTransport] = None,
+    ) -> None:
+        self.limit = max(1, min(limit, 3))
+        self.timeout_seconds = timeout_seconds
+        self.transport = transport
+
+    def search(self, query: str) -> tuple[list[SearchResult], Optional[str]]:
+        terms = " ".join(extract_search_terms(query, max_terms=5)) or (query or "").strip()[:120]
+        if not terms:
+            return [], None
+        out: list[SearchResult] = []
+        with httpx.Client(
+            timeout=self.timeout_seconds,
+            transport=self.transport,
+            follow_redirects=True,
+            headers={"User-Agent": "Trinetra/0.1 (https://github.com/Saraththecoder/Trinetra)"},
+        ) as client:
+            # 1. English Wikipedia search + plain-text intro extract
+            try:
+                sr = client.get(
+                    self.WIKI_API,
+                    params={
+                        "action": "query",
+                        "list": "search",
+                        "srsearch": terms,
+                        "srlimit": str(self.limit),
+                        "format": "json",
+                    },
+                )
+                if sr.status_code == 200:
+                    titles = [
+                        str(h.get("title") or "").strip()
+                        for h in (sr.json().get("query") or {}).get("search") or []
+                        if h.get("title")
+                    ]
+                    if titles:
+                        ex = client.get(
+                            self.WIKI_API,
+                            params={
+                                "action": "query",
+                                "titles": "|".join(titles[: self.limit]),
+                                "prop": "extracts",
+                                "explaintext": "1",
+                                "exintro": "1",
+                                "exchars": "1800",
+                                "format": "json",
+                            },
+                        )
+                        if ex.status_code == 200:
+                            pages = (ex.json().get("query") or {}).get("pages") or {}
+                            for page in pages.values():
+                                title = str(page.get("title") or "").strip()
+                                extract = str(page.get("extract") or "").strip()
+                                if not title or len(extract) < 30:
+                                    continue
+                                slug = title.replace(" ", "_")
+                                out.append(
+                                    SearchResult(
+                                        source_name="Wikipedia",
+                                        source_url=f"https://en.wikipedia.org/wiki/{slug}",
+                                        item_ref=title,
+                                        title=title,
+                                        text=extract,
+                                        domain="secondary_reference",
+                                        is_folklore=False,
+                                        is_identifiable_source=True,
+                                    )
+                                )
+            except Exception:
+                pass
+
+            # 2. Wikidata short structured description fallback
+            try:
+                wd = client.get(
+                    self.WIKIDATA_API,
+                    params={
+                        "action": "wbsearchentities",
+                        "search": terms,
+                        "language": "en",
+                        "limit": "1",
+                        "format": "json",
+                    },
+                )
+                if wd.status_code == 200:
+                    hits = wd.json().get("search") or []
+                    if hits:
+                        h0 = hits[0]
+                        qid = str(h0.get("id") or "").strip()
+                        lbl = str(h0.get("label") or "").strip()
+                        desc = str(h0.get("description") or "").strip()
+                        if qid and lbl and desc:
+                            out.append(
+                                SearchResult(
+                                    source_name="Wikidata",
+                                    source_url=f"https://www.wikidata.org/wiki/{qid}",
+                                    item_ref=qid,
+                                    title=lbl,
+                                    text=f"{lbl}: {desc}.",
+                                    domain="secondary_reference",
+                                    is_folklore=False,
+                                    is_identifiable_source=True,
+                                )
+                            )
+            except Exception:
+                pass
+
+        return out, None
 
 
 class CompositeSearchAdapter:

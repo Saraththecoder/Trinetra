@@ -34,6 +34,9 @@ export interface UIStrings {
   labelUnverified: string;
   labelMixed: string;
   labelError: string;
+  labelSecondary: string;
+  verdictSecondary: string;
+  secondaryNotice: string;
   noEvidenceDesc: string;
   checkedAgainst: string;
   mismatchPrefix: string;
@@ -120,6 +123,9 @@ export const UI_STRINGS: Record<AppLanguage, UIStrings> = {
     labelUnverified: "We don't know",
     labelMixed: "Mixed",
     labelError: "Could not check",
+    labelSecondary: "From Wikipedia",
+    verdictSecondary: "Reference found.",
+    secondaryNotice: "From Wikipedia / Wikidata — not a primary archive or inscription. Verify directly at the link below.",
     noEvidenceDesc: "Available approved sources do not provide sufficient evidence to verify this claim. This does not mean the claim is false.",
     checkedAgainst: "Checked against {source}. Quote verified verbatim in code.",
     mismatchPrefix: "Mismatch:",
@@ -208,6 +214,9 @@ export const UI_STRINGS: Record<AppLanguage, UIStrings> = {
     labelUnverified: "இன்னும் தெரியவில்லை",
     labelMixed: "கலப்பு",
     labelError: "சரிபார்க்க முடியவில்லை",
+    labelSecondary: "விக்கிப்பீடியா தகவல்",
+    verdictSecondary: "குறிப்பு கிடைத்தது.",
+    secondaryNotice: "விக்கிப்பீடியா / விக்கிடேட்டா தகவல் — இது முதன்மை அரசு ஆவணம் அல்ல. கீழே உள்ள இணைப்பில் சரிபார்க்கவும்.",
     noEvidenceDesc: "அங்கீகரிக்கப்பட்ட ஆதாரங்களில் போதுமான சான்றுகள் கிடைக்கவில்லை. இதனால் இந்தக் கூற்று பொய் என அர்த்தமல்ல.",
     checkedAgainst: "{source} ஆதாரத்தில் சரிபார்க்கப்பட்டது. மேற்கோள் நேரடியாக உறுதி செய்யப்பட்டது.",
     mismatchPrefix: "வேறுபாடு:",
@@ -296,6 +305,9 @@ export const UI_STRINGS: Record<AppLanguage, UIStrings> = {
     labelUnverified: "अभी पता नहीं",
     labelMixed: "मिश्रित",
     labelError: "जाँच नहीं हो सकी",
+    labelSecondary: "विकिपीडिया से",
+    verdictSecondary: "संदर्भ मिला।",
+    secondaryNotice: "विकिपीडिया / विकिडेटा से — यह प्राथमिक सरकारी रिकॉर्ड या शिलालेख नहीं है। नीचे लिंक पर जाँचें।",
     noEvidenceDesc: "उपलब्ध स्वीकृत स्रोतों में पर्याप्त प्रमाण नहीं मिला। इसका मतलब यह नहीं कि यह बात गलत है।",
     checkedAgainst: "{source} से जाँचा गया। उद्धरण कोड द्वारा शब्दशः सत्यापित है।",
     mismatchPrefix: "अंतर:",
@@ -384,6 +396,9 @@ export const UI_STRINGS: Record<AppLanguage, UIStrings> = {
     labelUnverified: "ఇంకా తెలియదు",
     labelMixed: "మిశ్రమం",
     labelError: "తనిఖీ చేయలేకపోయాం",
+    labelSecondary: "వికీపీడియా నుండి",
+    verdictSecondary: "సమాచారం దొరికింది.",
+    secondaryNotice: "వికీపీడియా / వికీడేటా నుండి — ఇది ప్రాథమిక ప్రభుత్వ రికార్డు కాదు. క్రింది లింక్‌లో సరిచూసుకోండి.",
     noEvidenceDesc: "ఆమోదించిన ఆధారాలలో తగిన సాక్ష్యం దొరకలేదు. దీని అర్థం ఇది తప్పు అని కాదు.",
     checkedAgainst: "{source} ఆధారంగా తనిఖీ చేయబడింది. వాక్యం నేరుగా నిర్ధారించబడింది.",
     mismatchPrefix: "వ్యత్యాసం:",
@@ -472,6 +487,9 @@ export const UI_STRINGS: Record<AppLanguage, UIStrings> = {
     labelUnverified: "ಇನ್ನೂ ತಿಳಿದಿಲ್ಲ",
     labelMixed: "ಮಿಶ್ರ",
     labelError: "ಪರಿಶೀಲಿಸಲಾಗಲಿಲ್ಲ",
+    labelSecondary: "ವಿಕಿಪೀಡಿಯಾದಿಂದ",
+    verdictSecondary: "ಉಲ್ಲೇಖ ಸಿಕ್ಕಿದೆ.",
+    secondaryNotice: "ವಿಕಿಪೀಡಿಯಾ / ವಿಕಿಡೇಟಾದಿಂದ — ಇದು ಪ್ರಾಥಮಿಕ ಸರ್ಕಾರಿ ದಾಖಲೆಯಲ್ಲ. ಕೆಳಗಿನ ಲಿಂಕ್‌ನಲ್ಲಿ ಪರಿಶೀಲಿಸಿ.",
     noEvidenceDesc: "ಅನುಮೋದಿತ ಮೂಲಗಳಲ್ಲಿ ಸಾಕಷ್ಟು ಸಾಕ್ಷ್ಯ ದೊರೆತಿಲ್ಲ. ಇದರ ಅರ್ಥ ಈ ಮಾತು ಸುಳ್ಳು ಎಂದಲ್ಲ.",
     checkedAgainst: "{source} ಮೂಲಕ ಪರಿಶೀಲಿಸಲಾಗಿದೆ. ಉಲ್ಲೇಖವನ್ನು ನೇರವಾಗಿ ದೃಢೀಕರಿಸಲಾಗಿದೆ.",
     mismatchPrefix: "ವ್ಯತ್ಯಾಸ:",
