@@ -23,10 +23,11 @@ export function IntroVideoScreen({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [leaving, setLeaving] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [loading, setLoading] = useState(true);
   const finishedRef = useRef(false);
   const langMeta = APP_LANGUAGES.find((l) => l.code === language) ?? APP_LANGUAGES[0];
   const ui = VIDEO_LABELS[language] ?? VIDEO_LABELS.en;
-  const videoSrc = `/videos/intro-${language}.mp4`;
+  const videoSrc = `/videos/intro-${language}.mp4?v=2`;
 
   function finish() {
     if (finishedRef.current) return;
@@ -38,6 +39,7 @@ export function IntroVideoScreen({
   useEffect(() => {
     finishedRef.current = false;
     setLeaving(false);
+    setLoading(true);
     const video = videoRef.current;
     if (!video) return;
 
@@ -124,14 +126,26 @@ export function IntroVideoScreen({
 
       {/* 9:16 portrait video container — edge-to-edge on phone, framed reel card on desktop */}
       <div className="trinetra-enter relative z-10 flex h-full w-full items-center justify-center sm:h-auto sm:max-w-[420px] sm:p-4">
+        {loading && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center"
+          >
+            <span className="h-10 w-10 animate-spin rounded-full border-2 border-[#e3cfa3] border-t-[#133227]" />
+          </div>
+        )}
         <video
           key={videoSrc}
           ref={videoRef}
           src={videoSrc}
+          poster="/images/hero-panorama.jpg"
           autoPlay
           muted={muted}
           playsInline
           preload="auto"
+          onCanPlay={() => setLoading(false)}
+          onPlaying={() => setLoading(false)}
+          onWaiting={() => setLoading(true)}
           onEnded={finish}
           onError={finish}
           className="h-full w-full bg-[#f6efe2] object-contain sm:aspect-[9/16] sm:max-h-[82vh] sm:rounded-3xl sm:border sm:border-[#e3d6bb] sm:object-cover sm:shadow-[0_24px_60px_-20px_rgba(32,24,10,0.35)]"

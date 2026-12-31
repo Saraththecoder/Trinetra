@@ -65,7 +65,8 @@ export function SplashScreen({ onDone }: SplashScreenProps) {
         <div className="flex h-full w-full items-center justify-center overflow-hidden bg-[#f6efe2] sm:aspect-[9/16] sm:max-h-[82vh] sm:rounded-3xl sm:border sm:border-[#e3d6bb] sm:shadow-[0_24px_60px_-20px_rgba(32,24,10,0.35)]">
           <video
             ref={videoRef}
-            src="/videos/splashscreen.mp4"
+            src="/videos/splashscreen.mp4?v=2"
+            poster="/images/hero-panorama.jpg"
             autoPlay
             muted={muted}
             playsInline
